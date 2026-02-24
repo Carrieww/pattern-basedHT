@@ -1,0 +1,29 @@
+[Stars]
+easy {'citation-3star1': {'type': 'star', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {}}, {'id': 'n2', 'label': 'venue', 'attribute': {'venue_type': 'C'}}, {'id': 'n3', 'label': 'fos', 'attribute': {}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}, {'from': 'n3', 'to': 'n1'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+>10 days
+
+medium {'citation-3star2': {'type': 'star', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {}}, {'id': 'n2', 'label': 'venue', 'attribute': {}}, {'id': 'n3', 'label': 'fos', 'attribute': {'fos_name': 'data'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}, {'from': 'n3', 'to': 'n1'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+148177
+
+hard {'citation-3star3': {'type': 'star', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {}}, {'id': 'n2', 'label': 'venue', 'attribute': {'venue_type': 'C'}}, {'id': 'n3', 'label': 'fos', 'attribute': {'fos_name': 'Combinatorics'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}, {'from': 'n3', 'to': 'n1'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+43388
+
+[Paths]
+easy {'citation-path1': {'type': 'path', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+4015657
+
+medium {'citation-path2': {'type': 'path', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Journal'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+1257719
+
+hard {'citation-path3': {'type': 'path', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {'doc_type': 'Journal'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Journal'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+1002560
+
+[Triangles]
+easy {'citation-triangle1': {'type': 'subgraph', 'pattern': {'nodes': [{'id': 'n1', 'label': 'fos', 'attribute': {'fos_name': 'Combinatorics'}}, {'id': 'n2', 'label': 'paper', 'attribute': {}}, {'id': 'n3', 'label': 'paper', 'attribute': {}}], 'edges': [{'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}, {'from': 'n2', 'to': 'n3'}]}, 'target': {'node_diff': {'nodes': ['n2', 'n3'], 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+52376
+
+medium {'citation-triangle2': {'type': 'subgraph', 'pattern': {'nodes': [{'id': 'n1', 'label': 'fos', 'attribute': {'fos_name': 'Combinatorics'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n3', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}], 'edges': [{'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}, {'from': 'n2', 'to': 'n3'}]}, 'anchor': {'type': 'edge', 'ids': {'from': 'n2', 'to': 'n1'}, 'Pi': 2}, 'target': {'node_diff': {'nodes': ['n2', 'n3'], 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+19424
+
+hard {'citation-triangle3': {'type': 'subgraph', 'pattern': {'nodes': [{'id': 'n1', 'label': 'fos', 'attribute': {'fos_name': 'database'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n3', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}], 'edges': [{'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}, {'from': 'n2', 'to': 'n3'}]}, 'target': {'node_diff': {'nodes': ['n2', 'n3'], 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}
+3141

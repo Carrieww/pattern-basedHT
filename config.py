@@ -1,0 +1,166 @@
+# movielens 1-1-1
+import argparse
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+ROOT_DIR = Path(__file__).parent
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Model parameters")
+
+    parser.add_argument("--seed", type=str, default="2026", help="random seed.")
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        default="citation",
+        choices=["citation", "yelp", "movielens"],
+        help="choose dataset from citation, yelp, or movielens.",
+    )
+    parser.add_argument(
+        "--output_folder",
+        type=str,
+        default="results",
+        help="name of the output folder for result folders.",
+    )
+    parser.add_argument(
+        "--sampling_methods",
+        type=str,
+        nargs="+",
+        default=[
+            "SIS",
+            "PHASE_OPT",
+            # "VF2-UniformSampler",
+            # "RNNS",
+            "SRW",
+            # "FFS",
+            "ShortestPathS",
+            "MHRWS",
+            "CommunitySES",
+            "NBRW",
+            "SBS",
+            "RW_Starter",
+            "FrontierS",
+            "CNARW",
+            "RNS",
+            "DBS",
+            "PRBS",
+            "RES",
+            "RNES",
+            "RES_Induction"
+        ],
+        choices=[
+            "RNNS",
+            "SRW",
+            "FFS",
+            "ShortestPathS",
+            "MHRWS",
+            "CommunitySES",
+            "NBRW",
+            "SBS",
+            "RW_Starter",
+            "FrontierS",
+            "CNARW",
+            "RNS",
+            "DBS",
+            "PRBS",
+            "RES",
+            "RNES",
+            "RES_Induction",
+            "PHASE_OPT",
+            "SIS",
+            "VF2-UniformSampler",
+        ],
+        help="sampling method(s). Can specify multiple methods.",
+    )
+    parser.add_argument(
+        "--sampling_percent",
+        type=list,
+        default=[0.1, 0.2, 0.4, 0.6, 0.8, 1, 2, 3],
+        help="list of sampling proportions.",
+    )
+    parser.add_argument(
+        "--num_samples",
+        type=int,
+        default=30,
+        help="number of samples to draw from the input graph.",
+    )
+
+    ########## parameters for stopping the experiment ##########
+    parser.add_argument(
+        "--stop_time",
+        type=int,
+        default=300,
+        help="The threshold time for stopping the experiment (seconds).",
+    )
+
+    ########## parameters for hypothesis ##########
+    parser.add_argument(
+        "--H0",
+        type=str,
+        default="The average number of citations of paper n1 is greater than 20",
+        help="The null hypothesis.",
+    )
+    parser.add_argument(
+        "--HTtype",
+        type=str,
+        default="one-sample",
+        choices=["one-sample"],
+        help="We support one-sample hypothesis testing.",
+    )
+    parser.add_argument(
+        "--hypothesis_pattern",
+        type=dict,
+        default={'citation-path3': {'type': 'path', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {'doc_type': 'Journal'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Journal'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}},
+        help="the hypothesis pattern to test on. "
+        "Format: {'name': {'type': 'edge'|'node'|'path'|'subgraph', 'structure': {...}, 'target': {'edge': 'attr'|'node': {...}}, 'test': {'comparison': '>', 'c': 0.5, 'agg': 'mean'}}}. "
+        "For path: {'name': {'type': 'path', 'path': [...], 'target': {'edge': 'attr'}, 'test': {...}}}; "
+        "For subgraph: {'name': {'type': 'subgraph', 'subgraph': {'nodes': [...], 'edges': [...]}, 'target': {'edge': 'attr'}, 'test': {...}}}",
+    )
+
+    # Hypothesis testing parameters
+    parser.add_argument(
+        "--alpha",
+        type=int,
+        default=0.05,
+        help="significance level.",
+    )
+
+    parser.add_argument(
+        "--fac_list",
+        type=str,
+        default="0.5,1.51,0.05",
+        help="Factor of the constant in a one-sample hypothesis testing.",
+    )
+
+    args = parser.parse_args()
+
+    # Extract hypothesis parameters from hypothesis_pattern
+    # All hypothesis parameters must be defined in hypothesis_pattern
+    if not args.hypothesis_pattern or len(args.hypothesis_pattern) == 0:
+        raise ValueError("hypothesis_pattern is required and cannot be empty.")
+
+    args.condition_name = list(args.hypothesis_pattern.keys())[0]
+    pattern = args.hypothesis_pattern[args.condition_name]
+
+    # Extract test parameters
+    if "test" not in pattern:
+        raise ValueError("hypothesis_pattern must contain a 'test' key.")
+    test_config = pattern["test"]
+
+    if "agg" not in test_config:
+        raise ValueError("test must contain an 'agg' key.")
+    args.agg = test_config["agg"]
+
+    args.fac_list = np.arange(
+        float(args.fac_list.split(",")[0]),
+        float(args.fac_list.split(",")[1]),
+        float(args.fac_list.split(",")[2]),
+    )
+
+    # Set start time for experiment (used in folder naming)
+    args.exp_start_time = datetime.now()
+
+    return args
