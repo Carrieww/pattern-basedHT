@@ -31,25 +31,25 @@ def parse_args():
         nargs="+",
         default=[
             "SIS",
-            "PHASE_OPT",
-            # "VF2-UniformSampler",
-            # "RNNS",
-            "SRW",
-            # "FFS",
-            "ShortestPathS",
-            "MHRWS",
-            "CommunitySES",
-            "NBRW",
-            "SBS",
-            "RW_Starter",
-            "FrontierS",
-            "CNARW",
-            "RNS",
-            "DBS",
-            "PRBS",
-            "RES",
-            "RNES",
-            "RES_Induction"
+            # "PHASE_OPT",
+            # # "VF2-UniformSampler",
+            # # "RNNS",
+            # "SRW",
+            # # "FFS",
+            # "ShortestPathS",
+            # "MHRWS",
+            # "CommunitySES",
+            # "NBRW",
+            # "SBS",
+            # "RW_Starter",
+            # "FrontierS",
+            # "CNARW",
+            # "RNS",
+            # "DBS",
+            # "PRBS",
+            # "RES",
+            # "RNES",
+            # "RES_Induction"
         ],
         choices=[
             "RNNS",
@@ -113,7 +113,7 @@ def parse_args():
     parser.add_argument(
         "--hypothesis_pattern",
         type=dict,
-        default={'citation-path3': {'type': 'path', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {'doc_type': 'Journal'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Journal'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}},
+        default={'citation-triangle3': {'type': 'subgraph', 'pattern': {'nodes': [{'id': 'n1', 'label': 'fos', 'attribute': {'fos_name': 'database'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n3', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}], 'edges': [{'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}, {'from': 'n2', 'to': 'n3'}]}, 'target': {'node_diff': {'nodes': ['n2', 'n3'], 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}},
         help="the hypothesis pattern to test on. "
         "Format: {'name': {'type': 'edge'|'node'|'path'|'subgraph', 'structure': {...}, 'target': {'edge': 'attr'|'node': {...}}, 'test': {'comparison': '>', 'c': 0.5, 'agg': 'mean'}}}. "
         "For path: {'name': {'type': 'path', 'path': [...], 'target': {'edge': 'attr'}, 'test': {...}}}; "

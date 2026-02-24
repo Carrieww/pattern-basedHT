@@ -11,31 +11,6 @@ from utils import clean, setup_device, setup_seed
 from utils.dataloader import DataLoader
 from utils.logging import Logger
 
-SUPPORTED_SAMPLING_METHODS = [
-    # graph-level samplers
-    "RNNS",
-    "SRW",
-    "ShortestPathS",
-    "MHRWS",
-    "CommunitySES",
-    "CNARW",
-    "FFS",
-    "SBS",
-    "FrontierS",
-    "NBRW",
-    "RW_Starter",
-    "RNS",
-    "DBS",
-    "PRBS",
-    "RES",
-    "RNES",
-    "RES_Induction",
-    "PHASE_OPT",
-    "SIS",
-    # instance-level samplers
-    "VF2-UniformSampler",
-]
-
 def _get_target_attribute_name(args):
     """Return the target attribute name from hypothesis pattern for meta key."""
     target_config = args.hypothesis_pattern[args.condition_name].get("target", {})
