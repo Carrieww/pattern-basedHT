@@ -75,9 +75,9 @@ def plot_accuracy_vs_sampling_ratio(df, save_folder, pattern_name, percent_ticks
     ax.axhline(y=0.9, color="gray", linestyle="--", linewidth=STYLE["threshold_linewidth"], label="Threshold (0.9)")
     max_pct = df["Percent"].max()
     ax.set_xlim(0, max_pct * 1.02)
-    ticks = [p for p in percent_ticks if p <= max_pct]
+    ticks = [p for p in percent_ticks if p <= max_pct*1.02]
     ax.set_xticks(ticks)
-    ax.set_xticklabels([f"{int(p)}" if p == int(p) else f"{p}" for p in ticks])
+    ax.set_xticklabels([f"{int(p)}" if p == int(p) else f"{p}" for p in ticks], fontsize=10, rotation=45)
     _apply_labels_style(ax, "Sampling Ratio (%)", "Accuracy")
     # ax.set_title(f"{pattern_name}: Accuracy vs Sampling Ratio", fontweight=STYLE["title_fontweight"])
     ax.grid(False)
@@ -87,6 +87,7 @@ def plot_accuracy_vs_sampling_ratio(df, save_folder, pattern_name, percent_ticks
     ]
     ax.legend(handles=handles, fontsize=STYLE["legend_fontsize"])
     _apply_axis_style(ax)
+    ax.tick_params(axis="x", labelsize=10)
     plt.tight_layout()
     out = f"{save_folder}/{pattern_name}_accuracy_vs_sampling_ratio.png"
     plt.savefig(out, dpi=STYLE["dpi"], bbox_inches="tight")
@@ -114,9 +115,9 @@ def plot_yield_vs_sampling_ratio(df, save_folder, pattern_name, percent_ticks):
         )
     max_pct = df["Percent"].max()
     ax.set_xlim(0, max_pct * 1.02)
-    ticks = [p for p in percent_ticks if p <= max_pct]
+    ticks = [p for p in percent_ticks if p <= max_pct*1.02]
     ax.set_xticks(ticks)
-    ax.set_xticklabels([f"{int(p)}" if p == int(p) else f"{p}" for p in ticks])
+    ax.set_xticklabels([f"{int(p)}" if p == int(p) else f"{p}" for p in ticks], fontsize=10, rotation=45)
     _apply_labels_style(ax, "Sampling Ratio (%)", "Number of Instances")
     # ax.set_title(f"{pattern_name}: Yield vs Sampling Ratio", fontweight=STYLE["title_fontweight"])
     ax.grid(False)
@@ -126,6 +127,7 @@ def plot_yield_vs_sampling_ratio(df, save_folder, pattern_name, percent_ticks):
     ]
     ax.legend(handles=handles, fontsize=STYLE["legend_fontsize"])
     _apply_axis_style(ax)
+    ax.tick_params(axis="x", labelsize=10)
     plt.tight_layout()
     out = f"{save_folder}/{pattern_name}_num_instances_vs_sampling_ratio.png"
     plt.savefig(out, dpi=STYLE["dpi"], bbox_inches="tight")
@@ -178,9 +180,10 @@ def plot_num_instances_vs_accuracy(df, save_folder, pattern_name):
     return out
 
 
-def plot_accuracy_vs_time(df, save_folder, pattern_name):
+def plot_accuracy_vs_time(df, save_folder, pattern_name, exact_enumeration_time=None):
     """Accuracy vs Time (Sampling + Extraction): thin transparent lines, large markers,
     hollow markers for time > 100s, hollow overlay for accuracy > 0.9.
+    If exact_enumeration_time is set, adds a point (time, 1.0) for full enumeration.
     """
     time_col = "Time (Sampling + Extraction) (s)"
     df = df.copy()
@@ -215,6 +218,18 @@ def plot_accuracy_vs_time(df, save_folder, pattern_name):
                 x[mask_star], y[mask_star],
                 marker=marker, s=STYLE["marker_size_star_overlay"], facecolors="white", edgecolors=color, linewidths=2, zorder=3,
             )
+    if exact_enumeration_time is not None:
+        ax.scatter(
+            [exact_enumeration_time],
+            [1.0],
+            marker="*",
+            s=STYLE["marker_size_star_overlay"] * 1.2,
+            c="black",
+            edgecolors="black",
+            linewidths=1.5,
+            zorder=4,
+            label="Full enumeration",
+        )
     ax.axhline(y=0.9, color="gray", linestyle="--", linewidth=STYLE["threshold_linewidth"], zorder=0)
     ax.grid(False)
     _apply_labels_style(ax, "Time (s)", "Accuracy")
@@ -222,6 +237,10 @@ def plot_accuracy_vs_time(df, save_folder, pattern_name):
         Line2D([0], [0], color=METHOD_COLORS.get(m, f"C{i % 10}"), linewidth=1.5, marker=MARKERS[i % len(MARKERS)], markersize=8, label=METHOD_DISPLAY_NAMES.get(m, m))
         for i, m in enumerate(METHODS) if not df[df["Sampling Method"] == m].empty
     ]
+    if exact_enumeration_time is not None:
+        handles.append(
+            Line2D([0], [0], marker="*", color="w", markerfacecolor="black", markersize=12, label="Full enumeration")
+        )
     ax.legend(handles=handles, fontsize=STYLE["legend_fontsize"])
     _apply_axis_style(ax)
     plt.tight_layout()
@@ -234,13 +253,13 @@ def plot_accuracy_vs_time(df, save_folder, pattern_name):
 # ---------------------------------------------------------------------------
 # Main: traverse folder for .txt files, run all plots per file
 # ---------------------------------------------------------------------------
-DEFAULT_PERCENTS = [1, 3] + list(range(5, 101, 5))
+# DEFAULT_PERCENTS = [1, 3] + list(range(5, 101, 5))
 
 
-def run_plots_for_txt(txt_path, percents=None) -> None:
+def run_plots_for_txt(txt_path, percents=None, exact_enumeration_time=None) -> None:
     """Load one .txt result file, generate all four plots in its folder. txt_path can be str or Path."""
     if percents is None:
-        percents = DEFAULT_PERCENTS
+        raise ValueError("percents is required")
     txt_path = Path(txt_path)
     save_folder = str(txt_path.parent)
     pattern_name = txt_path.stem
@@ -270,7 +289,7 @@ def run_plots_for_txt(txt_path, percents=None) -> None:
     plot_accuracy_vs_sampling_ratio(df.copy(), save_folder, pattern_name, percent_ticks)
     plot_yield_vs_sampling_ratio(df.copy(), save_folder, pattern_name, percent_ticks)
     plot_num_instances_vs_accuracy(df.copy(), save_folder, pattern_name)
-    plot_accuracy_vs_time(df.copy(), save_folder, pattern_name)
+    plot_accuracy_vs_time(df.copy(), save_folder, pattern_name, exact_enumeration_time=exact_enumeration_time)
     print(f"  Plots saved in {save_folder}")
 
 
@@ -283,12 +302,15 @@ def _parse_percents(s):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Plot accuracy/time from result .txt files.")
-    parser.add_argument("--txt", type=str, default="results/citation-triangle2_20260215_221431/citation-triangle2.txt", help="Path to a single .txt result file (takes priority over --root)")
+    parser.add_argument("--txt", type=str, default="results_ANTS_tri3_mh/citation-triangle3_20260309_031027/citation-triangle3.txt", help="Path to a single .txt result file (takes priority over --root)")
     parser.add_argument("--root", type=str, default=None, help="Root directory to search for subdirs containing .txt (used when --txt is not set)")
-    parser.add_argument("--percents", type=str, default="0.1, 0.2, 0.4, 0.6, 0.8, 1, 2, 3", help="Comma-separated sampling ratios %% for x-axis, e.g. '1,3,5,10,20,50,100'. Default: 1,3,5,10,...,100")
+    parser.add_argument("--percents", type=str, default="0.1, 0.2, 0.4, 0.6, 0.8, 1, 2, 4, 6, 8, 10", help="Comma-separated sampling ratios %% for x-axis, e.g. '1,3,5,10,20,50,100'. Default: 1,3,5,10,...,100")
+    parser.add_argument("--exact_enumeration_time", type=float, default=None, help="If set, add a point (time, accuracy=1) for full enumeration on the Accuracy vs Time plot")
     args = parser.parse_args()
 
-    percents = _parse_percents(args.percents) if args.percents else DEFAULT_PERCENTS
+    percents = _parse_percents(args.percents) if args.percents else None
+    if percents is None:
+        raise ValueError("percents is required")
 
     if args.txt:
         txt_path = Path(args.txt)
@@ -296,7 +318,7 @@ if __name__ == "__main__":
             print(f"Not a file: {txt_path}")
             sys.exit(1)
         print(f"Processing {txt_path}")
-        run_plots_for_txt(txt_path, percents)
+        run_plots_for_txt(txt_path, percents, exact_enumeration_time=args.exact_enumeration_time)
     else:
         root = Path(args.root)
         if not root.is_dir():
@@ -316,4 +338,4 @@ if __name__ == "__main__":
             if len(txt_list) > 1:
                 print(f"  Using first .txt in {subdir.name}: {txt_path.name}")
             print(f"Processing {txt_path}")
-            run_plots_for_txt(txt_path, percents)
+            run_plots_for_txt(txt_path, percents, exact_enumeration_time=args.exact_enumeration_time)

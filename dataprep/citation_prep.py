@@ -14,10 +14,10 @@ def citation_prep(args):
     """
     A function for preparing the DBLP citation graph
     """
-    graph_pickle_path = os.path.join(
-        ROOT_DIR, "datasets", args.dataset, "graph.pickle"
-    )
-    # graph_pickle_path = "/home/ywang/GraphHT/HypothesisTesting/datasets/citation/graph.pickle"
+    # graph_pickle_path = os.path.join(
+    #     ROOT_DIR, "datasets", args.dataset, "medium_graph.pickle"
+    # )
+    graph_pickle_path = "/home/ywang/GraphHT/HypothesisTesting/datasets/citation/graph.pickle"
     if not os.path.isfile(graph_pickle_path):
         # prepare node list
         print(f"preparing dataset {args.dataset}.")

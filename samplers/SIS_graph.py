@@ -13,7 +13,7 @@ class SIS(Sampler):
         number_of_seeds (int): Number of seed nodes. Default is 100.
         number_of_nodes (int): Number of nodes to sample. Default is 100.
         seed (int): Random seed. Default is 42.
-        M (int): Max neighbors to consider per step. Default is 30.
+        M (int): Max neighbors to consider per step. Default is 30/100.
         logger: Optional logger (e.g. args.logger). If set, SIS will log progress.
     """
 
@@ -38,7 +38,7 @@ class SIS(Sampler):
         number_of_seeds: int = 100,
         number_of_nodes: int = 100,
         seed: int = 42,
-        M: int = 30,
+        M: int = 100,
         logger=None,
     ):
         self.number_of_seeds = number_of_seeds
@@ -61,6 +61,10 @@ class SIS(Sampler):
             self.pattern_edge_by_pair[(b, a)] = edge
             self._pattern_neighbors.setdefault(a, set()).add(b)
             self._pattern_neighbors.setdefault(b, set()).add(a)
+
+    def _degree(self, graph, node):
+        """Return degree of node in graph."""
+        return graph.degree(node) if hasattr(graph, "degree") else len(list(graph.neighbors(node)))
 
     def _check_node_condition(self, graph, node, pattern_node):
         node_label = pattern_node.get("label")
@@ -148,7 +152,7 @@ class SIS(Sampler):
         """Weight = (1 + state) / (1 + cost), state = len(matched)-1 or -1, cost = min(M, degree(anchor))."""
         state = len(matched) - 1 if matched else -1
         degree = graph.degree(anchor_node) if hasattr(graph, "degree") else len(list(graph.neighbors(anchor_node)))
-        cost = min(self.M, degree)
+        cost = min(self.M, degree) if self.M is not None else degree
         return (1 + state + self.epsilon) / (1 + cost + self.epsilon)
 
     def _create_frontier_entry(self, graph, node, phi=None, matched=None):
@@ -210,37 +214,59 @@ class SIS(Sampler):
             matched = current["matched"]
 
             if len(matched) == k:
-                # all_patterns.append(phi)
-                # self._log(f"SIS: complete pattern #{len(all_patterns)}, |_nodes|={len(self._nodes)}")
-                new_node = random.choice(all_nodes)
+                # Reseed from completed pattern; MH correction (MHRW-style), resample on reject
+                deg_u = self._degree(graph, anchor_node)
+                while True:
+                    new_node = random.choice(all_nodes)
+                    deg_v = self._degree(graph, new_node)
+                    deg_v = max(deg_v, 1)
+                    if random.random() < min(1.0, deg_u / deg_v):
+                        break
                 self.frontier[idx] = self._create_frontier_entry(graph, new_node)
                 self._nodes.add(new_node)
                 continue
 
             neighbors = list(set(graph.neighbors(anchor_node)))
             if not neighbors:
-                new_node = random.choice(all_nodes)
+                # Reseed when no neighbors; MH correction (MHRW-style), resample on reject
+                deg_u = self._degree(graph, anchor_node)
+                while True:
+                    new_node = random.choice(all_nodes)
+                    deg_v = self._degree(graph, new_node)
+                    deg_v = max(deg_v, 1)
+                    if random.random() < min(1.0, deg_u / deg_v):
+                        break
                 self.frontier[idx] = self._create_frontier_entry(graph, new_node)
                 self._nodes.add(new_node)
                 continue
 
-            neighbors = random.sample(neighbors, min(self.M, len(neighbors)))
+            neighbors = random.sample(neighbors, min(self.M, len(neighbors))) if self.M is not None else neighbors
             p_t = self.pattern_node_order[len(matched)]
 
             feasible = [v for v in neighbors if self._is_feasible_extension(graph, phi, p_t, v)]
 
             if feasible:
-                # for v in feasible:
-                #     self._nodes.add(v)
+                # Propose extension: v ~ uniform over feasible C
                 new_node = random.choice(feasible)
+                # # MH correction (MHRW-style): accept with prob min(1, deg(u)/deg(v))
+                # deg_u = graph.degree(anchor_node) if hasattr(graph, "degree") else len(list(graph.neighbors(anchor_node)))
+                # deg_v = graph.degree(new_node) if hasattr(graph, "degree") else len(list(graph.neighbors(new_node)))
+                # ratio = min(1.0, deg_u / (deg_v or 1))
+                # if random.random() >= ratio:
+                #     # Reject: stay at current state, do not extend
+                #     continue
                 self._nodes.add(new_node)
                 new_phi = {**phi, p_t: new_node}
                 new_matched = matched | {p_t}
             else:
-                # self._log(
-                #     f"SIS: no feasible extension for p_t={p_t}, |matched|={len(matched)}; resetting with new seed"
-                # )
-                new_seed = random.choice(all_nodes)
+                # No feasible extension; reseed with MH correction (MHRW-style), resample on reject
+                deg_u = self._degree(graph, anchor_node)
+                while True:
+                    new_seed = random.choice(all_nodes)
+                    deg_v = self._degree(graph, new_seed)
+                    deg_v = max(deg_v, 1)
+                    if random.random() < min(1.0, deg_u / deg_v):
+                        break
                 self.frontier[idx] = self._create_frontier_entry(graph, new_seed)
                 for v in self.frontier[idx]["phi"].values():
                     self._nodes.add(v)
@@ -249,9 +275,14 @@ class SIS(Sampler):
                 continue
 
             if len(new_matched) == k:
-                # all_patterns.append(new_phi)
-                # self._log(f"SIS: complete pattern #{len(all_patterns)}, |_nodes|={len(self._nodes)}")
-                new_seed = random.choice(all_nodes)
+                # Reseed after completing pattern; MH correction (MHRW-style), resample on reject
+                deg_u = self._degree(graph, anchor_node)
+                while True:
+                    new_seed = random.choice(all_nodes)
+                    deg_v = self._degree(graph, new_seed)
+                    deg_v = max(deg_v, 1)
+                    if random.random() < min(1.0, deg_u / deg_v):
+                        break
                 self.frontier[idx] = self._create_frontier_entry(graph, new_seed)
                 self._nodes.add(new_seed)
             else:

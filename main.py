@@ -5,7 +5,8 @@ from collections import defaultdict
 
 from config import ROOT_DIR, parse_args
 from hypothesis_testing import hypothesis_testing
-from instance_extraction import extract_attributes, getAnySubgraph, getEdges, getNodes
+from instance_extraction import extract_attributes, getAnySubgraph, getEdges, getNodes, getAnySubgraph_new
+from utils.rapidat_io import relabel_graph_to_rapidat_order, save_graph_for_rapidat
 from pipeline import HypothesisTestingPipeline
 from utils import clean, setup_device, setup_seed
 from utils.dataloader import DataLoader
@@ -44,12 +45,20 @@ def _find_meta_entry(meta, args):
     return None, -1
 
 
-def _save_meta_entry(args, attribute_l):
-    """Append entry for current graph/pattern/attribute if not already present; write meta.json."""
+def _save_meta_entry(args, attribute_l, instance_l):
+    """Append entry for current graph/pattern/attribute if not already present; write meta.json.
+    instance_list in entry is in pattern node order: each element is [graph_id for n1, graph_id for n2, ...].
+    """
     meta = _load_meta()
     if _find_meta_entry(meta, args)[0] is not None:
         return
     pattern = args.hypothesis_pattern[args.condition_name]
+    pattern_def = pattern.get("pattern") or pattern
+    pattern_nodes = pattern_def.get("nodes", [])
+    node_order = [n["id"] for n in pattern_nodes]
+    # Each instance: list of graph node ids in pattern node order
+    instance_list = [[inst.get(pid) for pid in node_order] for inst in instance_l]
+
     attribute_name = _get_target_attribute_name(args)
     entry = {
         "graph": args.dataset,
@@ -58,6 +67,7 @@ def _save_meta_entry(args, attribute_l):
         "num_instances": len(attribute_l),
         "attribute": attribute_name,
         "attribute_l": [float(x) for x in attribute_l],
+        "instance_list": instance_list,
     }
     meta.setdefault("entries", []).append(entry)
     path = os.path.join(ROOT_DIR, "datasets", "meta.json")
@@ -82,19 +92,26 @@ def main():
     dataloader = DataLoader(args)
     graph = dataloader.load()
 
-    # Try loading ground-truth attribute_l from meta.json if present
-    meta = _load_meta()
-    entry, _ = _find_meta_entry(meta, args)
-    if entry is not None:
-        attribute_l = entry["attribute_l"]
-        _, _ = hypothesis_testing(args, attribute_l, is_ground_truth=True)
-        args.logger.info(
-            f"Ground truth loaded from meta.json (length: {len(attribute_l)}): {args.GT_agg}"
-        )
-        print(f"Ground truth loaded from meta.json (length: {len(attribute_l)}) aggregation: {args.GT_agg}")
-    else:
-        getGroundTruth(args, graph)
+    # Relabel graph to 0..N-1 (same order as RapidMatch file) so ground truth instance_list matches
+    graph = relabel_graph_to_rapidat_order(graph)
 
+    # Save the graph (and pattern) in the format that RapidAtHKUST can read
+    graph_path, query_path = save_graph_for_rapidat(graph, args)
+
+    # Try loading ground-truth attribute_l from meta.json if present
+    # meta = _load_meta()
+    # entry, _ = _find_meta_entry(meta, args)
+    # if entry is not None:
+    #     attribute_l = entry["attribute_l"]
+    #     _, _ = hypothesis_testing(args, attribute_l, is_ground_truth=True)
+    #     args.logger.info(
+    #         f"Ground truth loaded from meta.json (length: {len(attribute_l)}): {args.GT_agg}"
+    #     )
+    #     print(f"Ground truth loaded from meta.json (length: {len(attribute_l)}) aggregation: {args.GT_agg}")
+    # else:
+    #     getGroundTruth(args, graph)
+    getGroundTruth(args, graph, graph_path, query_path)
+    
     # raise Exception("Stop here if you want to stop after getting ground truth")
 
     args.sampling_ratio = [
@@ -175,9 +192,9 @@ def main():
             all_results[sampling_method] = args.result.copy()
             logger.save_results(all_results)
             
-            if HT_accuracy >= 0.9:
-                args.logger.info("accuracy exceeds 0.9, stopping early.")
-                break
+            # if HT_accuracy >= 0.9:
+            #     args.logger.info("accuracy exceeds 0.9, stopping early.")
+            #     break
 
         # Store results for this sampling method
         all_results[sampling_method] = args.result.copy()
@@ -192,28 +209,16 @@ def main():
     print(f"{'='*60}\n")
 
 
-def getGroundTruth(args, graph):
+def getGroundTruth(args, graph, graph_path, query_path):
     time_get_ground_truth = time.time()
-    subgraph_type = args.hypothesis_pattern[args.condition_name]["type"]
 
-    # Extract instances
-    # node and edge are fallbacks, can be removed if not needed
-    if "edge" in subgraph_type:
-        instance_l = getEdges(args, graph)
-    elif "node" in subgraph_type:
-        instance_l = getNodes(args, graph)
-    else:
-        instance_l = getAnySubgraph(args, graph)
-
+    instance_l = getAnySubgraph_new(args, graph_path, query_path)
     attribute_l = extract_attributes(args, instance_l, graph)
-
-    # Save to datasets/meta.json if not already stored for this graph/pattern/attribute
-    _save_meta_entry(args, attribute_l)
 
     _, _ = hypothesis_testing(args, attribute_l, is_ground_truth=True)
     print(f"Ground truth (length: {len(attribute_l)}) aggregation: {args.GT_agg}")
-    print(f"Time for getting ground truth: {round(time.time() - time_get_ground_truth, 4):.4f}")
     args.logger.info(f"Ground truth aggregation (length: {len(attribute_l)}): {args.GT_agg}")
+    print(f"Time for getting ground truth: {round(time.time() - time_get_ground_truth, 4):.4f}")
     args.logger.info(
         f"Time for getting ground truth: {round(time.time() - time_get_ground_truth, 4):.4f}"
     )

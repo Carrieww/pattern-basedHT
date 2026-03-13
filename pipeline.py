@@ -26,7 +26,8 @@ from littleballoffur import (
 )
 
 from hypothesis_testing import hypothesis_testing
-from instance_extraction import extract_attributes, extract_instances, getAnySubgraph
+from instance_extraction import extract_attributes, getAnySubgraph, getAnySubgraph_new
+from utils.rapidat_io import relabel_graph_to_rapidat_order, save_graph_for_rapidat
 from samplers.existing_graph_samplers import (
     CommonNeighborAwareRandomWalkSampler_new,
     CommunityStructureExpansionSampler_new,
@@ -165,13 +166,13 @@ class HypothesisTestingPipeline:
             num_edges = new_graph.number_of_edges()
 
             self.args.logger.info(
-                f"\nThe sampled graph has {num_nodes} nodes and {num_edges} edges."
+                f"The sampled graph has {num_nodes} nodes and {num_edges} edges."
             )
-            print(f"\nThe sampled graph has {num_nodes} nodes and {num_edges} edges.")
+            print(f"The sampled graph has {num_nodes} nodes and {num_edges} edges.")
 
             return None, new_graph
 
-    def _extract_instances(self, new_graph: nx.Graph) -> Dict:
+    def _extract_instances(self, new_graph_path: str, new_query_path: str) -> Dict:
         """
         Extract instances from sampled graph.
 
@@ -185,7 +186,7 @@ class HypothesisTestingPipeline:
         if self.args.sampling_method in ["VF2-UniformSampler"]:
             # instances are already extracted in _sample method
             return {}
-        return extract_instances(self.args, new_graph)
+        return getAnySubgraph_new(self.args, new_graph_path, new_query_path)
 
     def _run_single_sample(
         self, graph: nx.Graph, num_sample: int
@@ -210,28 +211,34 @@ class HypothesisTestingPipeline:
         # Log and record sampling time
         sampling_time = round(time.time() - time_one_sample_start, 4)
         self.args.logger.info(
-            f"Time for sampling once {self.args.ratio}: {sampling_time}."
+            f"Time for sampling once {self.args.ratio}: {sampling_time:.4f}."
         )
         self.time_dict["sampling"].append(sampling_time)
+
+        # convert new_graph into rapidat format
+        time_relabel_start = time.time()
+        new_graph = relabel_graph_to_rapidat_order(new_graph)
+        new_graph_path, new_query_path = save_graph_for_rapidat(new_graph, self.args)
+        relabel_time = round(time.time() - time_relabel_start, 4)
+        self.args.logger.info(f"Time for relabeling: {relabel_time:.4f} seconds.")
 
         # Extract instances if instance_l is None
         time_extraction_start = time.time()
         if instance_l is None:
-            instance_l = self._extract_instances(new_graph)
-            extraction_time = round(time.time() - time_extraction_start, 4)
-            self.time_dict["extraction"].append(extraction_time)
-        else:
-            self.time_dict["extraction"].append(0)
-        self.args.logger.info(f"Extraction time is {extraction_time} seconds.")
+            instance_l = self._extract_instances(new_graph_path, new_query_path)
 
+        attribute_l = extract_attributes(
+            self.args, instance_l, new_graph if new_graph else graph
+        )
+
+        extraction_time = round(time.time() - time_extraction_start, 4)
+        self.time_dict["extraction"].append(extraction_time)
+        self.args.logger.info(f"Extraction time is {extraction_time:.4f} seconds.")
         # stop the experiment if sampling and extraction time exceeds stop_time
         if sampling_time + extraction_time >= self.args.stop_time:
             self.args.logger.info(f"Sampling and extraction time exceeds {self.args.stop_time}s. Stopping the experiment.")
             return None, None, None, None, None, None
 
-        attribute_l = extract_attributes(
-            self.args, instance_l, new_graph if new_graph else graph
-        )
         HT_align, HT_CI, decisions = hypothesis_testing(
             self.args, attribute_l, is_ground_truth=False, return_decisions=True
         )
@@ -275,6 +282,8 @@ class HypothesisTestingPipeline:
         type_error_counts = {}
 
         for num_sample in range(self.args.num_samples):
+            self.args.logger.info(f"\n"+"="*60)
+            self.args.logger.info(f"Running sample {num_sample + 1} / {self.args.num_samples}")
             (
                 HT_align,
                 HT_CI,

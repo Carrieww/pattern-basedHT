@@ -1,5 +1,5 @@
-# movielens 1-1-1
 import argparse
+import ast
 from datetime import datetime
 from pathlib import Path
 
@@ -22,7 +22,7 @@ def parse_args():
     parser.add_argument(
         "--output_folder",
         type=str,
-        default="results",
+        default="results_ANTS_tri3_mh",
         help="name of the output folder for result folders.",
     )
     parser.add_argument(
@@ -31,17 +31,17 @@ def parse_args():
         nargs="+",
         default=[
             "SIS",
-            # "PHASE_OPT",
-            # # "VF2-UniformSampler",
-            # # "RNNS",
+            "PHASE_OPT",
+            # "VF2-UniformSampler",
+            # "RNNS",
             # "SRW",
-            # # "FFS",
+            # "FFS",
             # "ShortestPathS",
-            # "MHRWS",
+            "MHRWS",
             # "CommunitySES",
             # "NBRW",
-            # "SBS",
-            # "RW_Starter",
+            "SBS",
+            "RW_Starter",
             # "FrontierS",
             # "CNARW",
             # "RNS",
@@ -78,7 +78,7 @@ def parse_args():
     parser.add_argument(
         "--sampling_percent",
         type=list,
-        default=[0.1, 0.2, 0.4, 0.6, 0.8, 1, 2, 3],
+        default=[25, 50, 75, 95],
         help="list of sampling proportions.",
     )
     parser.add_argument(
@@ -112,12 +112,13 @@ def parse_args():
     )
     parser.add_argument(
         "--hypothesis_pattern",
-        type=dict,
-        default={'citation-triangle3': {'type': 'subgraph', 'pattern': {'nodes': [{'id': 'n1', 'label': 'fos', 'attribute': {'fos_name': 'database'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n3', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}], 'edges': [{'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}, {'from': 'n2', 'to': 'n3'}]}, 'target': {'node_diff': {'nodes': ['n2', 'n3'], 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}},
-        help="the hypothesis pattern to test on. "
-        "Format: {'name': {'type': 'edge'|'node'|'path'|'subgraph', 'structure': {...}, 'target': {'edge': 'attr'|'node': {...}}, 'test': {'comparison': '>', 'c': 0.5, 'agg': 'mean'}}}. "
-        "For path: {'name': {'type': 'path', 'path': [...], 'target': {'edge': 'attr'}, 'test': {...}}}; "
-        "For subgraph: {'name': {'type': 'subgraph', 'subgraph': {'nodes': [...], 'edges': [...]}, 'target': {'edge': 'attr'}, 'test': {...}}}",
+        type=str,
+        default="{'citation-triangle3': {'type': 'triangle', 'pattern': {'nodes': [{'id': 'n1', 'label': 'fos', 'attribute': {'fos_name': 'database'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n3', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}], 'edges': [{'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}, {'from': 'n2', 'to': 'n3'}]}, 'target': {'node_diff': {'nodes': ['n2', 'n3'], 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}",
+        help=(
+            "the hypothesis pattern to test on. "
+            "Pass a Python dict literal as a single quoted string, e.g. "
+            "\"{'citation-path3': {...}}\"."
+        ),
     )
 
     # Hypothesis testing parameters
@@ -136,6 +137,16 @@ def parse_args():
     )
 
     args = parser.parse_args()
+
+    # Parse hypothesis_pattern from string into dict if provided via CLI
+    if isinstance(args.hypothesis_pattern, str):
+        try:
+            args.hypothesis_pattern = ast.literal_eval(args.hypothesis_pattern)
+        except (ValueError, SyntaxError) as e:
+            raise ValueError(
+                f"Failed to parse --hypothesis_pattern as dict. "
+                f"Got: {args.hypothesis_pattern!r}. Error: {e}"
+            )
 
     # Extract hypothesis parameters from hypothesis_pattern
     # All hypothesis parameters must be defined in hypothesis_pattern

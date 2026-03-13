@@ -1,8 +1,13 @@
+import os
+import re
+import subprocess
 from collections import defaultdict
 
 import networkx as nx
 import pandas as pd
 from networkx.algorithms import isomorphism
+
+from config import ROOT_DIR
 
 
 def extract_attributes(args, instance_l, graph):
@@ -59,19 +64,6 @@ def extract_attributes(args, instance_l, graph):
         return attribute_l
     else:
         raise ValueError(f"Unsupported target configuration: {target_config}")
-
-
-def extract_instances(args, new_graph):
-    subgraph_type = args.hypothesis_pattern[args.condition_name]["type"]
-
-    if "edge" in subgraph_type:
-        instance_dict = getEdges(args, new_graph)
-    elif "node" in subgraph_type:
-        instance_dict = getNodes(args, new_graph)
-    else:
-        instance_dict = getAnySubgraph(args, new_graph)
-
-    return instance_dict
 
 
 def getNodes(args, graph):
@@ -240,6 +232,108 @@ def getPaths(args, graph):
     # TODO: implement this function
     return {}
 
+def getAnySubgraph_new(args, graph_path, query_path):
+    """
+    Get all subgraph instances using external SubgraphMatching binary.
+    Data graph and query graph are read from the RapidMatch-format files under output_folder.
+    Each output line is one instance: graph node ids in pattern node order (index 0 = first pattern node).
+
+    Returns:
+        list of dicts: [{pattern_node_id: graph_node_id, ...}]
+    """
+    output_file = os.path.join(ROOT_DIR, args.output_folder, f"rapids_{args.condition_name}.txt")
+
+    cmd = [
+        "/home/ywang/SubgraphMatching/build/matching/SubgraphMatching.out",
+        "-d", graph_path,
+        "-q", query_path,
+        "-filter", "GQL",
+        "-order", "RI",
+        "-engine", "LFTJ",
+        "-num", "MAX",
+        "-induced", "1",
+        "-output", output_file,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"SubgraphMatching failed (returncode={result.returncode}). "
+            f"stderr: {result.stderr!r}"
+        )
+
+    stdout = result.stdout or ""
+    args.logger.info(f"stdout: {stdout}")
+    # Parse Query Plan: "Query Plan: 1 0 2" -> [1, 0, 2] (column order in output file)
+    query_plan = None
+    for line in stdout.splitlines():
+        if "Query Plan:" in line:
+            parts = line.split("Query Plan:", 1)[-1].strip().split()
+            try:
+                query_plan = [int(x) for x in parts]
+                break
+            except ValueError:
+                pass
+    if query_plan is None:
+        query_plan = list(range(len(args.hypothesis_pattern[args.condition_name].get("pattern", {}).get("nodes", []))))
+    # args.logger.info(f"Query plan: {query_plan}")
+
+    # Parse Load graphs time and Total time (seconds)
+    # load_time = None
+    # total_time = None
+    # for line in stdout.splitlines():
+    #     m = re.search(r"Load graphs time \(seconds\):\s*([\d.]+)", line, re.IGNORECASE)
+    #     if m:
+    #         try:
+    #             load_time = float(m.group(1))
+    #         except ValueError:
+    #             pass
+    #     m = re.search(r"Total time \(seconds\):\s*([\d.]+)", line, re.IGNORECASE)
+    #     if m:
+    #         try:
+    #             total_time = float(m.group(1))
+    #         except ValueError:
+    #             pass
+    # if getattr(args, "logger", None):
+    #     if load_time is not None:
+    #         args.logger.info(f"SubgraphMatching Load graphs time (seconds): {load_time}")
+    #     if total_time is not None:
+    #         args.logger.info(f"SubgraphMatching Total time (seconds): {total_time}")
+    # args.logger.info(f"Load graphs time (seconds): {load_time}")
+    # args.logger.info(f"Total time (seconds): {total_time}")
+
+    pattern_structure = args.hypothesis_pattern[args.condition_name].get("pattern") or args.hypothesis_pattern[args.condition_name]
+    pattern_nodes = pattern_structure["nodes"]
+    node_order = [n["id"] for n in pattern_nodes]
+
+    n_nodes = len(node_order)
+    if len(query_plan) != n_nodes:
+        query_plan = list(range(n_nodes))
+
+    instance_l = []
+    if not os.path.isfile(output_file):
+        return instance_l
+    with open(output_file, "r") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            ids = line.replace(",", " ").split()
+            if len(ids) != n_nodes:
+                args.logger.info(f"Skipping instance with {len(ids)} nodes, expected {n_nodes} nodes")
+                continue
+            try:
+                # Output columns are in query plan order: ids[i] = graph id for pattern index query_plan[i]
+                inst = {node_order[query_plan[i]]: int(ids[i]) for i in range(n_nodes)}
+            except (ValueError, IndexError):
+                continue
+            instance_l.append(inst)
+
+    args.logger.info(f"Found {len(instance_l)} raw instances")
+    # keep unique instances in results 
+    instance_l = list(set(tuple(frozenset(d.items())) for d in instance_l))
+    instance_l = [dict(t) for t in instance_l]
+    args.logger.info(f"Found {len(instance_l)} unique instances")
+    return instance_l
 
 def getAnySubgraph(args, graph):
     """
@@ -325,6 +419,7 @@ def getAnySubgraph(args, graph):
 
     # Find all subgraph isomorphisms
     matches = list(matcher.subgraph_isomorphisms_iter())
+    print("raw matches:", len(list(matcher.subgraph_monomorphisms_iter())))
 
     # Convert matches to the desired format: {pattern_node_id: graph_node_id}
     # Note: matcher returns {graph_node_id: pattern_node_id}, so we need to reverse it
