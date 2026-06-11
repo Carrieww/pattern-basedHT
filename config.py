@@ -8,6 +8,49 @@ import numpy as np
 ROOT_DIR = Path(__file__).parent
 
 
+def _coerce_scalar_string(x):
+    """Try to recover bool/int/float from a scalar string; fallback to original."""
+    if not isinstance(x, str):
+        return x
+    s = x.strip()
+    if s == "":
+        return x
+    low = s.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    try:
+        return int(s)
+    except ValueError:
+        pass
+    try:
+        return float(s)
+    except ValueError:
+        return x
+
+
+def _coerce_pattern_attribute_types(hypothesis_pattern):
+    """
+    Coerce string scalars in pattern node attributes to native types.
+    Example: {'Documentary': '1'} -> {'Documentary': 1}.
+    """
+    if not isinstance(hypothesis_pattern, dict):
+        return hypothesis_pattern
+    for _, hyp in hypothesis_pattern.items():
+        if not isinstance(hyp, dict):
+            continue
+        pattern_def = hyp.get("pattern") or hyp.get("subgraph")
+        if not isinstance(pattern_def, dict):
+            continue
+        for node in pattern_def.get("nodes", []):
+            attrs = node.get("attribute")
+            if not isinstance(attrs, dict):
+                continue
+            node["attribute"] = {k: _coerce_scalar_string(v) for k, v in attrs.items()}
+    return hypothesis_pattern
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Model parameters")
 
@@ -15,14 +58,14 @@ def parse_args():
     parser.add_argument(
         "--dataset",
         type=str,
-        default="citation",
+        default="yelp",
         choices=["citation", "yelp", "movielens"],
         help="choose dataset from citation, yelp, or movielens.",
     )
     parser.add_argument(
         "--output_folder",
         type=str,
-        default="results_ANTS_tri3_mh",
+        default="0610_results_sis_30",
         help="name of the output folder for result folders.",
     )
     parser.add_argument(
@@ -31,17 +74,17 @@ def parse_args():
         nargs="+",
         default=[
             "SIS",
-            "PHASE_OPT",
+            # "PHASE_OPT",
+            # "MHRWS",
+            # "SBS",
+            # "RW_Starter",
             # "VF2-UniformSampler",
             # "RNNS",
             # "SRW",
             # "FFS",
             # "ShortestPathS",
-            "MHRWS",
             # "CommunitySES",
             # "NBRW",
-            "SBS",
-            "RW_Starter",
             # "FrontierS",
             # "CNARW",
             # "RNS",
@@ -78,14 +121,26 @@ def parse_args():
     parser.add_argument(
         "--sampling_percent",
         type=list,
-        default=[25, 50, 75, 95],
+        default= [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30],
         help="list of sampling proportions.",
     )
     parser.add_argument(
         "--num_samples",
         type=int,
-        default=30,
+        default=1,
         help="number of samples to draw from the input graph.",
+    )
+
+    ########## parameters for SIS sampler ##########
+    parser.add_argument(
+        "--sis_frontier_frac",
+        type=float,
+        default=0.01,
+        help=(
+            "Fraction of the sampling budget (args.ratio) used as the number of "
+            "frontier seed nodes for SIS (0.01, 0.02, 0.1, 0.2, 0.5). For example, 0.001 means budget/1000 "
+            "seeds, 0.01 means budget/100, etc."
+        ),
     )
 
     ########## parameters for stopping the experiment ##########
@@ -113,7 +168,7 @@ def parse_args():
     parser.add_argument(
         "--hypothesis_pattern",
         type=str,
-        default="{'citation-triangle3': {'type': 'triangle', 'pattern': {'nodes': [{'id': 'n1', 'label': 'fos', 'attribute': {'fos_name': 'database'}}, {'id': 'n2', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}, {'id': 'n3', 'label': 'paper', 'attribute': {'doc_type': 'Conference'}}], 'edges': [{'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}, {'from': 'n2', 'to': 'n3'}]}, 'target': {'node_diff': {'nodes': ['n2', 'n3'], 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}",
+        default="{'yelp-star20': {'type': 'star', 'pattern': {'nodes': [{'id': 'n0', 'label': 'user', 'attribute': {'popularity': 'low'}}, {'id': 'n1', 'label': 'business', 'attribute': {'Italian': '1', 'Vegan': '1'}}, {'id': 'n2', 'label': 'user', 'attribute': {'popularity': 'low'}}, {'id': 'n3', 'label': 'user', 'attribute': {'popularity': 'low'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'review_count'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}",
         help=(
             "the hypothesis pattern to test on. "
             "Pass a Python dict literal as a single quoted string, e.g. "
@@ -147,6 +202,7 @@ def parse_args():
                 f"Failed to parse --hypothesis_pattern as dict. "
                 f"Got: {args.hypothesis_pattern!r}. Error: {e}"
             )
+    args.hypothesis_pattern = _coerce_pattern_attribute_types(args.hypothesis_pattern)
 
     # Extract hypothesis parameters from hypothesis_pattern
     # All hypothesis parameters must be defined in hypothesis_pattern

@@ -4,6 +4,10 @@ import numpy as np
 from littleballoffur.sampler import Sampler
 
 
+def _build_neighbor_cache(graph, nodes):
+    return {node: list(graph.neighbors(node)) for node in nodes}
+
+
 class SIS(Sampler):
     """
     Sequential importance sampler that expands partial matches of a hypothesis pattern.
@@ -62,9 +66,9 @@ class SIS(Sampler):
             self._pattern_neighbors.setdefault(a, set()).add(b)
             self._pattern_neighbors.setdefault(b, set()).add(a)
 
-    def _degree(self, graph, node):
-        """Return degree of node in graph."""
-        return graph.degree(node) if hasattr(graph, "degree") else len(list(graph.neighbors(node)))
+    # def _degree(self, graph, node):
+    #     """Return degree of node in graph."""
+    #     return graph.degree(node) if hasattr(graph, "degree") else len(list(graph.neighbors(node)))
 
     def _check_node_condition(self, graph, node, pattern_node):
         node_label = pattern_node.get("label")
@@ -108,13 +112,29 @@ class SIS(Sampler):
         pattern_node_p_t = self.pattern_nodes_by_id[p_t]
         if not self._check_node_condition(graph, v, pattern_node_p_t):
             return False
-        if v in phi.values():
+        if v in phi.values(): 
             return False
         A_t = self._pattern_neighbors.get(p_t, set()) & set(phi.keys())
         for b in A_t:
             if not self._check_edge_condition(graph, phi[b], v, b, p_t):
                 return False
         return True
+
+    def _choose_next_pattern_node(self, matched):
+        """
+        Dynamically pick the next pattern node to expand.
+
+        Prefer unmatched nodes with at least one already-matched pattern neighbor
+        (connected-expansion). Falls back to any unmatched node for disconnected patterns.
+        Returns None if all pattern nodes are matched.
+        """
+        unmatched = [p for p in self.pattern_nodes_by_id if p not in matched]
+        if not unmatched:
+            return None
+        connected = [p for p in unmatched if self._pattern_neighbors.get(p, set()) & matched]
+        if connected:
+            return random.choice(connected)
+        return random.choice(unmatched)
 
     def _choose_anchor(self, graph, phi, matched, p_t):
         """
@@ -131,7 +151,7 @@ class SIS(Sampler):
         with_degree = []
         for b in candidates:
             u = phi[b]
-            deg = graph.degree(u) if hasattr(graph, "degree") else len(list(graph.neighbors(u)))
+            deg = self.degree_dict[u] # graph.degree(u) if hasattr(graph, "degree") else len(list(graph.neighbors(u)))
             with_degree.append((b, deg))
         min_deg = min(d for _, d in with_degree)
         tied = [b for b, d in with_degree if d == min_deg]
@@ -151,34 +171,35 @@ class SIS(Sampler):
     def _frontier_weight(self, graph, anchor_node, matched):
         """Weight = (1 + state) / (1 + cost), state = len(matched)-1 or -1, cost = min(M, degree(anchor))."""
         state = len(matched) - 1 if matched else -1
-        degree = graph.degree(anchor_node) if hasattr(graph, "degree") else len(list(graph.neighbors(anchor_node)))
+        degree = self.degree_dict[anchor_node] # graph.degree(anchor_node) if hasattr(graph, "degree") else len(list(graph.neighbors(anchor_node)))
         cost = min(self.M, degree) if self.M is not None else degree
         return (1 + state + self.epsilon) / (1 + cost + self.epsilon)
 
     def _create_frontier_entry(self, graph, node, phi=None, matched=None):
-        """Create frontier entry: node=anchor, weight, phi, matched. For seed: phi={p0: node}, matched={p0} or empty."""
+        """
+        Create a fresh frontier entry for a seed or reseed graph node.
+
+        Checks the seed against every pattern node and randomly picks one that matches.
+        """
         if phi is None:
             phi = {}
         if matched is None:
             matched = set()
         if not phi and not matched:
-            first_id = self.pattern_node_order[0]
-            if self._check_node_condition(graph, node, self.pattern_nodes_by_id[first_id]):
-                phi = {first_id: node}
-                matched = {first_id}
-            # else: phi={}, matched={} (mismatch seed)
-        # Anchor: when matched non-empty we need anchor for next target. Next target = pattern_node_order[len(matched)].
-        if matched:
-            p_t = self.pattern_node_order[len(matched)]
-            _, anchor_node = self._choose_anchor(graph, phi, matched, p_t)
-            node = anchor_node if anchor_node is not None else list(phi.values())[0]
+            matching_patterns = [
+                pid for pid, pnode in self.pattern_nodes_by_id.items()
+                if self._check_node_condition(graph, node, pnode)
+            ]
+            if matching_patterns:
+                chosen_p = random.choice(matching_patterns)
+                phi = {chosen_p: node}
+                matched = {chosen_p}
         weight = self._frontier_weight(graph, node, matched)
-        return {
-            "node": node,
-            "weight": weight,
-            "phi": phi,
-            "matched": matched,
-        }
+        return {"node": node, "weight": weight, "phi": phi, "matched": matched}
+
+    def _record_node(self, v):
+        if v not in self._nodes:
+            self._nodes.add(v)
 
     def _create_initial_seed_set(self, graph):
         all_nodes = list(self.backend.get_nodes(graph))
@@ -188,115 +209,79 @@ class SIS(Sampler):
             entry = self._create_frontier_entry(graph, node)
             self.frontier.append(entry)
             for v in entry["phi"].values():
-                self._nodes.add(v)
+                self._record_node(v)
             if not entry["phi"]:
-                self._nodes.add(entry["node"])
+                self._record_node(entry["node"])
         n_matched = sum(1 for e in self.frontier if e["matched"])
         self._log(
             f"SIS: initial frontier size={len(self.frontier)}, "
             f"seeds with match={n_matched}, target nodes={self.number_of_nodes}"
         )
 
+    def _do_reseed(self, idx, graph, all_nodes):
+        new_seed = random.choice(all_nodes)
+        self.frontier[idx] = self._create_frontier_entry(graph, new_seed)
+        for v in self.frontier[idx]["phi"].values():
+            self._record_node(v)
+        if not self.frontier[idx]["phi"]:
+            self._record_node(self.frontier[idx]["node"])
+
     def sample(self, graph):
         self._nodes = set()
         self._deploy_backend(graph)
         self._check_number_of_nodes(graph)
-        self._create_initial_seed_set(graph)
         all_nodes = list(self.backend.get_nodes(graph))
+        self.neighbor_dict = _build_neighbor_cache(graph, all_nodes)
+        self.degree_dict = dict(graph.degree())
+        self._create_initial_seed_set(graph)
         k = len(self.pattern_node_order)
-        # all_patterns = []
 
         while len(self._nodes) < self.number_of_nodes and len(self.frontier) > 0:
             idx, _ = self._choose_frontier()
             current = self.frontier[idx]
-            anchor_node = current["node"]
             phi = current["phi"]
             matched = current["matched"]
 
-            if len(matched) == k:
-                # Reseed from completed pattern; MH correction (MHRW-style), resample on reject
-                deg_u = self._degree(graph, anchor_node)
-                while True:
-                    new_node = random.choice(all_nodes)
-                    deg_v = self._degree(graph, new_node)
-                    deg_v = max(deg_v, 1)
-                    if random.random() < min(1.0, deg_u / deg_v):
-                        break
-                self.frontier[idx] = self._create_frontier_entry(graph, new_node)
-                self._nodes.add(new_node)
-                continue
-
-            neighbors = list(set(graph.neighbors(anchor_node)))
-            if not neighbors:
-                # Reseed when no neighbors; MH correction (MHRW-style), resample on reject
-                deg_u = self._degree(graph, anchor_node)
-                while True:
-                    new_node = random.choice(all_nodes)
-                    deg_v = self._degree(graph, new_node)
-                    deg_v = max(deg_v, 1)
-                    if random.random() < min(1.0, deg_u / deg_v):
-                        break
-                self.frontier[idx] = self._create_frontier_entry(graph, new_node)
-                self._nodes.add(new_node)
-                continue
-
-            neighbors = random.sample(neighbors, min(self.M, len(neighbors))) if self.M is not None else neighbors
-            p_t = self.pattern_node_order[len(matched)]
-
-            feasible = [v for v in neighbors if self._is_feasible_extension(graph, phi, p_t, v)]
-
-            if feasible:
-                # Propose extension: v ~ uniform over feasible C
-                new_node = random.choice(feasible)
-                # # MH correction (MHRW-style): accept with prob min(1, deg(u)/deg(v))
-                # deg_u = graph.degree(anchor_node) if hasattr(graph, "degree") else len(list(graph.neighbors(anchor_node)))
-                # deg_v = graph.degree(new_node) if hasattr(graph, "degree") else len(list(graph.neighbors(new_node)))
-                # ratio = min(1.0, deg_u / (deg_v or 1))
-                # if random.random() >= ratio:
-                #     # Reject: stay at current state, do not extend
-                #     continue
-                self._nodes.add(new_node)
-                new_phi = {**phi, p_t: new_node}
-                new_matched = matched | {p_t}
+            if len(matched) == k or not matched:
+                self._do_reseed(idx, graph, all_nodes)
             else:
-                # No feasible extension; reseed with MH correction (MHRW-style), resample on reject
-                deg_u = self._degree(graph, anchor_node)
-                while True:
-                    new_seed = random.choice(all_nodes)
-                    deg_v = self._degree(graph, new_seed)
-                    deg_v = max(deg_v, 1)
-                    if random.random() < min(1.0, deg_u / deg_v):
-                        break
-                self.frontier[idx] = self._create_frontier_entry(graph, new_seed)
-                for v in self.frontier[idx]["phi"].values():
-                    self._nodes.add(v)
-                if not self.frontier[idx]["phi"]:
-                    self._nodes.add(self.frontier[idx]["node"])
-                continue
+                p_t = self._choose_next_pattern_node(matched)
+                if p_t is None:
+                    self._log("WARNING: no next pattern node found, reseeding")
+                    self._do_reseed(idx, graph, all_nodes)
+                else:
+                    anchor_id, anchor_node = self._choose_anchor(graph, phi, matched, p_t)
+                    if anchor_node is None:
+                        self._log("WARNING: no acnhor node found, randomly choosing from matched nodes")
+                        anchor_id = random.choice(list(matched))
+                        anchor_node = phi[anchor_id]
 
-            if len(new_matched) == k:
-                # Reseed after completing pattern; MH correction (MHRW-style), resample on reject
-                deg_u = self._degree(graph, anchor_node)
-                while True:
-                    new_seed = random.choice(all_nodes)
-                    deg_v = self._degree(graph, new_seed)
-                    deg_v = max(deg_v, 1)
-                    if random.random() < min(1.0, deg_u / deg_v):
-                        break
-                self.frontier[idx] = self._create_frontier_entry(graph, new_seed)
-                self._nodes.add(new_seed)
-            else:
-                p_next = self.pattern_node_order[len(new_matched)]
-                _, new_anchor = self._choose_anchor(graph, new_phi, new_matched, p_next)
-                if new_anchor is None:
-                    self._log("SIS: no anchor found for next target, using first mapped node", level="warning")
-                    new_anchor = list(new_phi.values())[0]
-                self.frontier[idx] = {
-                    "node": new_anchor,
-                    "weight": self._frontier_weight(graph, new_anchor, new_matched),
-                    "phi": new_phi,
-                    "matched": new_matched,
-                }
+                    raw_neighbors = self.neighbor_dict.get(anchor_node, [])
+                    neighbors = (
+                        random.sample(raw_neighbors, min(self.M, len(raw_neighbors)))
+                        if self.M is not None
+                        else raw_neighbors
+                    )
+
+                    feasible = [v for v in neighbors if self._is_feasible_extension(graph, phi, p_t, v)]
+
+                    if feasible:
+                        new_node = random.choice(feasible)
+                        self._record_node(anchor_node)
+                        self._record_node(new_node)
+                        new_phi = {**phi, p_t: new_node}
+                        new_matched = matched | {p_t}
+                        if len(new_matched) == k:
+                            self._do_reseed(idx, graph, all_nodes)
+                        else:
+                            self.frontier[idx] = {
+                                "node": new_node,
+                                "weight": self._frontier_weight(graph, new_node, new_matched),
+                                "phi": new_phi,
+                                "matched": new_matched,
+                            }
+                    else:
+                        self._do_reseed(idx, graph, all_nodes)
 
         # self._log(
         #     f"SIS: done. patterns found={len(all_patterns)}, |_nodes|={len(self._nodes)}"

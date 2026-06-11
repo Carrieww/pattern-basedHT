@@ -26,7 +26,7 @@ from littleballoffur import (
 )
 
 from hypothesis_testing import hypothesis_testing
-from instance_extraction import extract_attributes, getAnySubgraph, getAnySubgraph_new
+from instance_extraction import extract_attributes, getAnySubgraph_new
 from utils.rapidat_io import relabel_graph_to_rapidat_order, save_graph_for_rapidat
 from samplers.existing_graph_samplers import (
     CommonNeighborAwareRandomWalkSampler_new,
@@ -125,8 +125,13 @@ class HypothesisTestingPipeline:
                 seed=seed,
             )
         elif self.args.sampling_method == "SIS":
+            # Use a configurable fraction of the sampling budget as the number of
+            # frontier nodes (implemented as the number_of_seeds in SIS).
+            frontier_frac = self.args.sis_frontier_frac
+            number_of_seeds = max(1, int(self.args.ratio * frontier_frac))
             return SIS(
                 condition=pattern_details["pattern"],
+                number_of_seeds=number_of_seeds,
                 number_of_nodes=self.args.ratio,
                 seed=seed,
                 logger=getattr(self.args, "logger", None),
@@ -149,13 +154,7 @@ class HypothesisTestingPipeline:
             Tuple of (sampled_graph or instance_dict, new_graph if applicable)
         """
         if self.args.sampling_method == "VF2-UniformSampler":
-            # get all instances and sample num_samples instances uniformly from all_instance_l
-            all_instance_l = getAnySubgraph(self.args, graph)
-            instance_l = []
-            for _ in range(self.args.num_samples):
-                instance_l.append(random.choice(all_instance_l))
-
-            return instance_l, None
+            raise ValueError("VF2-UniformSampler does not need to be sampled")
         else:
             if self.args.sampling_method in ["PHASE_OPT"]:
                 new_graph = sampler.sample(graph, self.args)

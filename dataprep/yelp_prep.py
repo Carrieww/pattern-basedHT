@@ -10,9 +10,11 @@ def yelp_prep(args):
     """
     A function for preparing the Yelp graph
     """
-    graph_pickle_path = os.path.join(
-        ROOT_DIR, "datasets", args.dataset, "graph.pickle"
-    )
+    graph_pickle_path = "/home/ywang/GraphHT/HypothesisTesting/datasets/yelp/graph.pickle"
+    
+    # graph_pickle_path = os.path.join(
+    #     ROOT_DIR, "datasets", args.dataset, "graph.pickle"
+    # )
     # check if the graph is already prepared
     if not os.path.isfile(graph_pickle_path):
         print(f"preparing dataset {args.dataset}.")

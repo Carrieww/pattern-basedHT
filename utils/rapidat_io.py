@@ -23,14 +23,23 @@ def _attr_signature(attrs):
     """Canonical tuple for (label, attribute) so we can deduplicate."""
     if not attrs:
         return ()
-    return tuple(sorted((k, str(v).strip()) for k, v in attrs.items()))
+    # Keep original value types for matching (e.g., int 1 should stay int),
+    # only normalize whitespace for string values.
+    normalized = []
+    for k, v in attrs.items():
+        if isinstance(v, str):
+            normalized.append((k, v.strip()))
+        else:
+            normalized.append((k, v))
+    return tuple(sorted(normalized))
 
 
 def _key_for_label_attrs(label, attr_tuple):
     """Build a single key string for (label, attr_tuple)."""
     if not attr_tuple:
         return label
-    return label + "_" + "_".join(k + "_" + v for k, v in attr_tuple)
+    # Key is only used as an internal class name, so stringify here.
+    return label + "_" + "_".join(f"{k}_{str(v)}" for k, v in attr_tuple)
 
 
 def get_label_keys_from_pattern(pattern, graph):
@@ -91,7 +100,7 @@ def _node_matches_attrs(node_data, required_attrs):
         if val is None:
             return False
         if isinstance(val, str):
-            if v not in val:
+            if str(v) not in val:
                 return False
         else:
             if val != v:

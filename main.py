@@ -2,79 +2,15 @@ import json
 import os
 import time
 from collections import defaultdict
-
+import numpy as np
 from config import ROOT_DIR, parse_args
 from hypothesis_testing import hypothesis_testing
-from instance_extraction import extract_attributes, getAnySubgraph, getEdges, getNodes, getAnySubgraph_new
+from instance_extraction import extract_attributes, getAnySubgraph_new
 from utils.rapidat_io import relabel_graph_to_rapidat_order, save_graph_for_rapidat
 from pipeline import HypothesisTestingPipeline
 from utils import clean, setup_device, setup_seed
 from utils.dataloader import DataLoader
 from utils.logging import Logger
-
-def _get_target_attribute_name(args):
-    """Return the target attribute name from hypothesis pattern for meta key."""
-    target_config = args.hypothesis_pattern[args.condition_name].get("target", {})
-    if "edge" in target_config:
-        return target_config["edge"].get("attribute", "")
-    if "node" in target_config:
-        return target_config["node"].get("attribute", "")
-    if "node_diff" in target_config:
-        return target_config["node_diff"].get("attribute", "")
-    return ""
-
-
-def _load_meta():
-    """Load meta.json from datasets folder. Return {'entries': []} if missing."""
-    path = os.path.join(ROOT_DIR, "datasets", "meta.json")
-    if not os.path.isfile(path):
-        return {"entries": []}
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def _find_meta_entry(meta, args):
-    """Find entry matching current graph, condition_name, and pattern. Return (entry, index) or (None, -1)."""
-    pattern_current = args.hypothesis_pattern[args.condition_name]
-    key_current = json.dumps(pattern_current, sort_keys=True)
-    for i, entry in enumerate(meta.get("entries", [])):
-        if entry.get("graph") != args.dataset or entry.get("condition_name") != args.condition_name:
-            continue
-        if json.dumps(entry.get("pattern", {}), sort_keys=True) == key_current:
-            return entry, i
-    return None, -1
-
-
-def _save_meta_entry(args, attribute_l, instance_l):
-    """Append entry for current graph/pattern/attribute if not already present; write meta.json.
-    instance_list in entry is in pattern node order: each element is [graph_id for n1, graph_id for n2, ...].
-    """
-    meta = _load_meta()
-    if _find_meta_entry(meta, args)[0] is not None:
-        return
-    pattern = args.hypothesis_pattern[args.condition_name]
-    pattern_def = pattern.get("pattern") or pattern
-    pattern_nodes = pattern_def.get("nodes", [])
-    node_order = [n["id"] for n in pattern_nodes]
-    # Each instance: list of graph node ids in pattern node order
-    instance_list = [[inst.get(pid) for pid in node_order] for inst in instance_l]
-
-    attribute_name = _get_target_attribute_name(args)
-    entry = {
-        "graph": args.dataset,
-        "pattern": pattern,
-        "condition_name": args.condition_name,
-        "num_instances": len(attribute_l),
-        "attribute": attribute_name,
-        "attribute_l": [float(x) for x in attribute_l],
-        "instance_list": instance_list,
-    }
-    meta.setdefault("entries", []).append(entry)
-    path = os.path.join(ROOT_DIR, "datasets", "meta.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(meta, f, indent=2, ensure_ascii=False)
-
 
 def main():
     clean()
@@ -98,21 +34,9 @@ def main():
     # Save the graph (and pattern) in the format that RapidAtHKUST can read
     graph_path, query_path = save_graph_for_rapidat(graph, args)
 
-    # Try loading ground-truth attribute_l from meta.json if present
-    # meta = _load_meta()
-    # entry, _ = _find_meta_entry(meta, args)
-    # if entry is not None:
-    #     attribute_l = entry["attribute_l"]
-    #     _, _ = hypothesis_testing(args, attribute_l, is_ground_truth=True)
-    #     args.logger.info(
-    #         f"Ground truth loaded from meta.json (length: {len(attribute_l)}): {args.GT_agg}"
-    #     )
-    #     print(f"Ground truth loaded from meta.json (length: {len(attribute_l)}) aggregation: {args.GT_agg}")
-    # else:
-    #     getGroundTruth(args, graph)
     getGroundTruth(args, graph, graph_path, query_path)
     
-    # raise Exception("Stop here if you want to stop after getting ground truth")
+    raise Exception("Stop here if you want to stop after getting ground truth")
 
     args.sampling_ratio = [
         int(args.num_nodes * (percent / 100)) for percent in args.sampling_percent
@@ -215,9 +139,23 @@ def getGroundTruth(args, graph, graph_path, query_path):
     instance_l = getAnySubgraph_new(args, graph_path, query_path)
     attribute_l = extract_attributes(args, instance_l, graph)
 
+    # plot attribute_l's histogram
+    import matplotlib.pyplot as plt
+    plt.hist(attribute_l, bins=100)
+    plt.savefig(f"attribute_l_histogram.png")
+    plt.close()
+
     _, _ = hypothesis_testing(args, attribute_l, is_ground_truth=True)
-    print(f"Ground truth (length: {len(attribute_l)}) aggregation: {args.GT_agg}")
-    args.logger.info(f"Ground truth aggregation (length: {len(attribute_l)}): {args.GT_agg}")
+    print(f"Ground truth (length: {len(attribute_l)}) aggregation: {args.GT_agg}, standard deviation: {np.std(attribute_l)}, max: {np.max(attribute_l)}, min: {np.min(attribute_l)}")
+    args.logger.info(f"Ground truth aggregation (length: {len(attribute_l)}): {args.GT_agg}, standard deviation: {np.std(attribute_l)}, max: {np.max(attribute_l)}, min: {np.min(attribute_l)}")
+
+    sorted_values = np.sort(attribute_l)[::-1]
+
+    top1 = sorted_values[:int(0.001*len(attribute_l))].sum()/sorted_values.sum()
+    top5 = sorted_values[:int(0.005*len(attribute_l))].sum()/sorted_values.sum()
+    top10 = sorted_values[:int(0.010*len(attribute_l))].sum()/sorted_values.sum()
+    print(f"Top 0.1%: {top1}, Top 0.5%: {top5}, Top 1%: {top10}")
+    args.logger.info(f"Top 0.1%: {top1}, Top 0.5%: {top5}, Top 1%: {top10}")
     print(f"Time for getting ground truth: {round(time.time() - time_get_ground_truth, 4):.4f}")
     args.logger.info(
         f"Time for getting ground truth: {round(time.time() - time_get_ground_truth, 4):.4f}"

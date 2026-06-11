@@ -12,6 +12,7 @@ from littleballoffur import (
     RandomNodeEdgeSampler,
     RandomWalkWithRestartSampler,
     SnowBallSampler,
+    MetropolisHastingsRandomWalkSampler,
 )
 
 
@@ -194,6 +195,15 @@ class RandomWalkWithRestartSampler_new(RandomWalkWithRestartSampler):
             self._sampled_nodes = set([self._current_node])
         self._initial_node = self._current_node
 
+    def sample(self, graph, start_node: int = None):
+        self._deploy_backend(graph)
+        self._check_number_of_nodes(graph)
+        self._create_initial_node_set(graph, start_node)
+        while len(self._sampled_nodes) < self.number_of_nodes:
+            self._do_a_step(graph)
+        new_graph = self.backend.get_subgraph(graph, self._sampled_nodes)
+        return new_graph
+
 
 class SnowBallSampler_new(SnowBallSampler):
     def sample(self, graph, start_node: int = None):
@@ -217,6 +227,25 @@ class SnowBallSampler_new(SnowBallSampler):
         new_graph = self.backend.get_subgraph(graph, self._nodes)
         return new_graph
 
+class MetropolisHastingsRandomWalkSampler_new(MetropolisHastingsRandomWalkSampler):
+    def sample(self, graph, start_node: int = None):
+        """
+        Sampling nodes with a Metropolis Hastings single random walk.
+
+        Arg types:
+            * **graph** *(NetworkX or NetworKit graph)* - The graph to be sampled from.
+            * **start_node** *(int, optional)* - The start node.
+
+        Return types:
+            * **new_graph** *(NetworkX or NetworKit graph)* - The graph of sampled edges.
+        """
+        self._deploy_backend(graph)
+        self._check_number_of_nodes(graph)
+        self._create_initial_node_set(graph, start_node)
+        while len(self._sampled_nodes) < self.number_of_nodes:
+            self._do_a_step(graph)
+        new_graph = self.backend.get_subgraph(graph, self._sampled_nodes)
+        return new_graph
 
 class CommunityStructureExpansionSampler_new(CommunityStructureExpansionSampler):
     def __init__(self, number_of_nodes: int = 100, seed: int = 42):
