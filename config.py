@@ -58,63 +58,48 @@ def parse_args():
     parser.add_argument(
         "--dataset",
         type=str,
-        default="yelp",
-        choices=["citation", "yelp", "movielens"],
-        help="choose dataset from citation, yelp, or movielens.",
+        default="citation",
+        choices=["citation", "yelp", "movielens", "paradise"],
+        help="choose dataset from citation, yelp, movielens, or paradise.",
+    )
+    parser.add_argument(
+        "--graph_pickle",
+        type=str,
+        default=None,
+        help=(
+            "Optional path to a NetworkX graph pickle. If set, load this graph "
+            "instead of the default dataset graph (used for scalability subgraphs)."
+        ),
     )
     parser.add_argument(
         "--output_folder",
         type=str,
-        default="0610_results_sis_30",
+        default="results",
         help="name of the output folder for result folders.",
     )
     parser.add_argument(
         "--sampling_methods",
         type=str,
         nargs="+",
-        default=[
-            "SIS",
-            # "PHASE_OPT",
-            # "MHRWS",
-            # "SBS",
-            # "RW_Starter",
-            # "VF2-UniformSampler",
-            # "RNNS",
-            # "SRW",
-            # "FFS",
-            # "ShortestPathS",
-            # "CommunitySES",
-            # "NBRW",
-            # "FrontierS",
-            # "CNARW",
-            # "RNS",
-            # "DBS",
-            # "PRBS",
-            # "RES",
-            # "RNES",
-            # "RES_Induction"
-        ],
+        default=["ANTS"],
         choices=[
-            "RNNS",
             "SRW",
             "FFS",
             "ShortestPathS",
             "MHRWS",
-            "CommunitySES",
-            "NBRW",
             "SBS",
             "RW_Starter",
             "FrontierS",
-            "CNARW",
             "RNS",
             "DBS",
-            "PRBS",
             "RES",
-            "RNES",
-            "RES_Induction",
             "PHASE_OPT",
-            "SIS",
-            "VF2-UniformSampler",
+            "ANTS",
+            "ANTS_ablation_reseed",
+            "ANTS_ablation_feasible",
+            "ANTS_ablation_dynamic_target",
+            "ANTS_ablation_anchor",
+            "ANTS_ablation_anchor_random",
         ],
         help="sampling method(s). Can specify multiple methods.",
     )
@@ -127,7 +112,7 @@ def parse_args():
     parser.add_argument(
         "--num_samples",
         type=int,
-        default=1,
+        default=30,
         help="number of samples to draw from the input graph.",
     )
 
@@ -142,7 +127,16 @@ def parse_args():
             "seeds, 0.01 means budget/100, etc."
         ),
     )
-
+    parser.add_argument(
+        "--sis_reseed_probability",
+        type=float,
+        default=0.5,
+        help=(
+            "Probability of a global reseed when a ANTS frontier entry is stuck "
+            "(no feasible extension) or has completed a full pattern match. "
+            "Clipped to [0, 1]. Use ANTS_ablation_reseed for local-RW fallback instead of p=0."
+        ),
+    )
     ########## parameters for stopping the experiment ##########
     parser.add_argument(
         "--stop_time",
@@ -168,7 +162,7 @@ def parse_args():
     parser.add_argument(
         "--hypothesis_pattern",
         type=str,
-        default="{'yelp-star20': {'type': 'star', 'pattern': {'nodes': [{'id': 'n0', 'label': 'user', 'attribute': {'popularity': 'low'}}, {'id': 'n1', 'label': 'business', 'attribute': {'Italian': '1', 'Vegan': '1'}}, {'id': 'n2', 'label': 'user', 'attribute': {'popularity': 'low'}}, {'id': 'n3', 'label': 'user', 'attribute': {'popularity': 'low'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n2', 'to': 'n1'}, {'from': 'n3', 'to': 'n1'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'review_count'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}",
+        default="{'citation-star': {'type': 'star', 'pattern': {'nodes': [{'id': 'n0', 'label': 'author', 'attribute': {}}, {'id': 'n1', 'label': 'paper', 'attribute': {}}, {'id': 'n2', 'label': 'venue', 'attribute': {}}, {'id': 'n3', 'label': 'fos', 'attribute': {'fos_name': 'data'}}], 'edges': [{'from': 'n0', 'to': 'n1'}, {'from': 'n1', 'to': 'n2'}, {'from': 'n3', 'to': 'n1'}]}, 'target': {'node': {'id': 'n1', 'attribute': 'n_citation'}}, 'test': {'type': 'one-sample t-test', 'agg': 'mean'}}}",
         help=(
             "the hypothesis pattern to test on. "
             "Pass a Python dict literal as a single quoted string, e.g. "

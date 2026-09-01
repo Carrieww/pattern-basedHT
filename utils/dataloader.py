@@ -16,6 +16,7 @@ from littleballoffur import RandomWalkSampler
 
 from dataprep.citation_prep import citation_prep
 from dataprep.movielens_prep import movielens_prep
+from dataprep.paradise_prep import paradise_prep
 from dataprep.yelp_prep import yelp_prep
 
 
@@ -89,12 +90,24 @@ class DataLoader:
             self.args.hypothesis_pattern is not None
         ), f"args.hypothesis_pattern should not be None."
 
+        pickle_path = getattr(self.args, "graph_pickle", None)
+        if pickle_path:
+            if not os.path.isfile(pickle_path):
+                raise FileNotFoundError(f"--graph_pickle not found: {pickle_path}")
+            print(f"Loading graph pickle from {pickle_path}")
+            if getattr(self.args, "logger", None):
+                self.args.logger.info(f"Loading graph pickle from {pickle_path}")
+            with open(pickle_path, "rb") as f:
+                return pickle.load(f)
+
         if self.args.dataset == "movielens":
             return movielens_prep(self.args)
         elif self.args.dataset == "yelp":
             return yelp_prep(self.args)
         elif self.args.dataset == "citation":
             return citation_prep(self.args)
+        elif self.args.dataset == "paradise":
+            return paradise_prep(self.args)
         else:
             self.args.logger.error(f"Sorry, we don't support {self.args.dataset}.")
             raise Exception(f"Sorry, we don't support {self.args.dataset}.")
@@ -166,14 +179,19 @@ class DataLoader:
             f"{self.args.dataset} has {self.args.num_nodes} nodes and {self.args.num_edges} edges."
         )
         self.args.logger.info(f"{self.args.dataset} is directed: {is_directed}")
+        # Connectivity of pre-extracted subgraphs is checked at extraction time.
+        if getattr(self.args, "graph_pickle", None):
+            connected_msg = "skipped (subgraph pickle)"
+        else:
+            connected_msg = str(nx.is_connected(self.graph))
         self.args.logger.info(
-            f"{self.args.dataset} is connected: {nx.is_connected(self.graph)}."
+            f"{self.args.dataset} is connected: {connected_msg}."
         )
 
         print(
             f"{self.args.dataset} graph type: {'Directed' if is_directed else 'Undirected'}"
         )
-        print(f"{self.args.dataset} is connected: {nx.is_connected(self.graph)}")
+        print(f"{self.args.dataset} is connected: {connected_msg}")
 
     def get_graph(self) -> Optional[nx.Graph]:
         """

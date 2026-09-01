@@ -1,0 +1,805 @@
+{
+  "description": "Paper hypotheses for main.py: one path, star, square, and tailed-square per dataset (citation / movielens / yelp).",
+  "hypotheses": {
+    "citation-path4": {
+      "dataset": "citation",
+      "pattern": {
+        "citation-path4": {
+          "type": "path",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "author",
+                "attribute": {
+                  "author_org": "Peking"
+                }
+              },
+              {
+                "id": "n1",
+                "label": "paper",
+                "attribute": {}
+              },
+              {
+                "id": "n2",
+                "label": "author",
+                "attribute": {
+                  "author_org": "China"
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              }
+            ]
+          },
+          "target": {
+            "node": {
+              "id": "n1",
+              "attribute": "n_citation"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "citation-3star2": {
+      "dataset": "citation",
+      "pattern": {
+        "citation-3star2": {
+          "type": "star",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "author",
+                "attribute": {}
+              },
+              {
+                "id": "n1",
+                "label": "paper",
+                "attribute": {}
+              },
+              {
+                "id": "n2",
+                "label": "venue",
+                "attribute": {}
+              },
+              {
+                "id": "n3",
+                "label": "fos",
+                "attribute": {
+                  "fos_name": "data"
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n0",
+                "to": "n1"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n1"
+              }
+            ]
+          },
+          "target": {
+            "node": {
+              "id": "n1",
+              "attribute": "n_citation"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "citation-square": {
+      "dataset": "citation",
+      "pattern": {
+        "citation-square": {
+          "type": "square",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "fos",
+                "attribute": {
+                  "fos_name": "Combinatorics"
+                }
+              },
+              {
+                "id": "n1",
+                "label": "paper",
+                "attribute": {}
+              },
+              {
+                "id": "n2",
+                "label": "venue",
+                "attribute": {
+                  "venue_type": "J"
+                }
+              },
+              {
+                "id": "n3",
+                "label": "paper",
+                "attribute": {}
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n0"
+              },
+              {
+                "from": "n3",
+                "to": "n2"
+              }
+            ]
+          },
+          "target": {
+            "node_diff": {
+              "nodes": [
+                "n1",
+                "n3"
+              ],
+              "attribute": "n_citation"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "citation-tailed-square": {
+      "dataset": "citation",
+      "pattern": {
+        "citation-tailed-square": {
+          "type": "tailed_square",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "fos",
+                "attribute": {
+                  "fos_name": "Combinatorics"
+                }
+              },
+              {
+                "id": "n1",
+                "label": "paper",
+                "attribute": {}
+              },
+              {
+                "id": "n2",
+                "label": "venue",
+                "attribute": {
+                  "venue_type": "J"
+                }
+              },
+              {
+                "id": "n3",
+                "label": "paper",
+                "attribute": {}
+              },
+              {
+                "id": "n4",
+                "label": "author",
+                "attribute": {
+                  "author_org": "Peking"
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n0"
+              },
+              {
+                "from": "n3",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n4"
+              }
+            ]
+          },
+          "target": {
+            "node_diff": {
+              "nodes": [
+                "n1",
+                "n3"
+              ],
+              "attribute": "n_citation"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "movielens-path": {
+      "dataset": "movielens",
+      "pattern": {
+        "movielens-path": {
+          "type": "path",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "movie",
+                "attribute": {
+                  "Sci-Fi": 1
+                }
+              },
+              {
+                "id": "n1",
+                "label": "user",
+                "attribute": {}
+              },
+              {
+                "id": "n2",
+                "label": "movie",
+                "attribute": {
+                  "Documentary": 1
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              }
+            ]
+          },
+          "target": {
+            "node": {
+              "id": "n1",
+              "attribute": "age"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "movielens-star2": {
+      "dataset": "movielens",
+      "pattern": {
+        "movielens-star2": {
+          "type": "star",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "movie",
+                "attribute": {
+                  "Sci-Fi": 1
+                }
+              },
+              {
+                "id": "n1",
+                "label": "user",
+                "attribute": {
+                  "gender": "F"
+                }
+              },
+              {
+                "id": "n2",
+                "label": "movie",
+                "attribute": {
+                  "Documentary": 1
+                }
+              },
+              {
+                "id": "n3",
+                "label": "movie",
+                "attribute": {
+                  "Comedy": 1,
+                  "Action": 1
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n1",
+                "to": "n3"
+              }
+            ]
+          },
+          "target": {
+            "node": {
+              "id": "n1",
+              "attribute": "age"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "movielens-square": {
+      "dataset": "movielens",
+      "pattern": {
+        "movielens-square": {
+          "type": "square",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "movie",
+                "attribute": {
+                  "Sci-Fi": 1,
+                  "Comedy": 1
+                }
+              },
+              {
+                "id": "n1",
+                "label": "user",
+                "attribute": {}
+              },
+              {
+                "id": "n2",
+                "label": "movie",
+                "attribute": {
+                  "Documentary": 1
+                }
+              },
+              {
+                "id": "n3",
+                "label": "user",
+                "attribute": {}
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n0"
+              },
+              {
+                "from": "n3",
+                "to": "n2"
+              }
+            ]
+          },
+          "target": {
+            "node_diff": {
+              "nodes": [
+                "n1",
+                "n3"
+              ],
+              "attribute": "age"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "movielens-tailed-square": {
+      "dataset": "movielens",
+      "pattern": {
+        "movielens-tailed-square": {
+          "type": "tailed_square",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "movie",
+                "attribute": {
+                  "Sci-Fi": 1,
+                  "Comedy": 1
+                }
+              },
+              {
+                "id": "n1",
+                "label": "user",
+                "attribute": {
+                  "gender": "F"
+                }
+              },
+              {
+                "id": "n2",
+                "label": "movie",
+                "attribute": {
+                  "Documentary": 1,
+                  "Comedy": 1
+                }
+              },
+              {
+                "id": "n3",
+                "label": "user",
+                "attribute": {
+                  "gender": "M"
+                }
+              },
+              {
+                "id": "n4",
+                "label": "movie",
+                "attribute": {
+                  "year": "80's",
+                  "runtimeMinutes": "Long",
+                  "Comedy": 1
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n0"
+              },
+              {
+                "from": "n3",
+                "to": "n2"
+              },
+              {
+                "from": "n1",
+                "to": "n4"
+              }
+            ]
+          },
+          "target": {
+            "node_diff": {
+              "nodes": [
+                "n1",
+                "n3"
+              ],
+              "attribute": "age"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "yelp-path": {
+      "dataset": "yelp",
+      "pattern": {
+        "yelp-path": {
+          "type": "path",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "business",
+                "attribute": {
+                  "state": "LA"
+                }
+              },
+              {
+                "id": "n1",
+                "label": "user",
+                "attribute": {
+                  "popularity": "high"
+                }
+              },
+              {
+                "id": "n2",
+                "label": "business",
+                "attribute": {
+                  "state": "IL"
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              }
+            ]
+          },
+          "target": {
+            "node_diff": {
+              "nodes": [
+                "n0",
+                "n2"
+              ],
+              "attribute": "stars"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "yelp-star-bakeries": {
+      "dataset": "yelp",
+      "pattern": {
+        "yelp-star-bakeries": {
+          "type": "star",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "user",
+                "attribute": {
+                  "prolificacy": "low"
+                }
+              },
+              {
+                "id": "n1",
+                "label": "business",
+                "attribute": {
+                  "Bakeries": 1,
+                  "popularity": "low"
+                }
+              },
+              {
+                "id": "n2",
+                "label": "user",
+                "attribute": {
+                  "prolificacy": "low"
+                }
+              },
+              {
+                "id": "n3",
+                "label": "user",
+                "attribute": {
+                  "prolificacy": "low"
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n0",
+                "to": "n1"
+              },
+              {
+                "from": "n2",
+                "to": "n1"
+              },
+              {
+                "from": "n3",
+                "to": "n1"
+              }
+            ]
+          },
+          "target": {
+            "node": {
+              "id": "n0",
+              "attribute": "fans"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "yelp-square-stTN-Rest-pl-poph-diff-funny": {
+      "dataset": "yelp",
+      "pattern": {
+        "yelp-square-stTN-Rest-pl-poph-diff-funny": {
+          "type": "square",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "business",
+                "attribute": {
+                  "state": "TN",
+                  "Restaurants": 1
+                }
+              },
+              {
+                "id": "n1",
+                "label": "user",
+                "attribute": {
+                  "prolificacy": "low"
+                }
+              },
+              {
+                "id": "n2",
+                "label": "business",
+                "attribute": {
+                  "state": "TN",
+                  "Restaurants": 1
+                }
+              },
+              {
+                "id": "n3",
+                "label": "user",
+                "attribute": {
+                  "popularity": "high"
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n0"
+              },
+              {
+                "from": "n3",
+                "to": "n2"
+              }
+            ]
+          },
+          "target": {
+            "node_diff": {
+              "nodes": [
+                "n1",
+                "n3"
+              ],
+              "attribute": "funny"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    },
+    "yelp-tailed-square-stTN-Rest-pl-poph-FL-Coffee-node-funny": {
+      "dataset": "yelp",
+      "pattern": {
+        "yelp-tailed-square-stTN-Rest-pl-poph-FL-Coffee-node-funny": {
+          "type": "tailed_square",
+          "pattern": {
+            "nodes": [
+              {
+                "id": "n0",
+                "label": "business",
+                "attribute": {
+                  "state": "TN",
+                  "Restaurants": 1
+                }
+              },
+              {
+                "id": "n1",
+                "label": "user",
+                "attribute": {
+                  "prolificacy": "low"
+                }
+              },
+              {
+                "id": "n2",
+                "label": "business",
+                "attribute": {
+                  "state": "TN",
+                  "Restaurants": 1
+                }
+              },
+              {
+                "id": "n3",
+                "label": "user",
+                "attribute": {
+                  "popularity": "high"
+                }
+              },
+              {
+                "id": "n4",
+                "label": "business",
+                "attribute": {
+                  "state": "FL",
+                  "Coffee & Tea": 1
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "n1",
+                "to": "n0"
+              },
+              {
+                "from": "n1",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n0"
+              },
+              {
+                "from": "n3",
+                "to": "n2"
+              },
+              {
+                "from": "n3",
+                "to": "n4"
+              }
+            ]
+          },
+          "target": {
+            "node": {
+              "id": "n1",
+              "attribute": "funny"
+            }
+          },
+          "test": {
+            "type": "one-sample t-test",
+            "agg": "mean"
+          }
+        }
+      }
+    }
+  }
+}

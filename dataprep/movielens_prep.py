@@ -51,7 +51,7 @@ def movielens_prep(args):
     """
     A function for preparing the MovieLens graph
     """
-    graph_pickle_path = "/home/ywang/GraphHT/HypothesisTesting/datasets/movielens/graph.pickle"
+    graph_pickle_path = "datasets/movielens/graph.pickle"
     # graph_pickle_path = os.path.join(
     #     ROOT_DIR, "datasets", args.dataset, "graph.pickle"
     # )
