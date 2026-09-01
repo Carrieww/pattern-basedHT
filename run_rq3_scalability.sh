@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # RQ3: graph-size scalability on nested DBLP subgraphs (citation path + tailed-square only).
+# TOTAL 11 jobs will be launched.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
