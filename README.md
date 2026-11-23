@@ -64,6 +64,11 @@ Each invocation runs **one** `--sampling_methods` value. Hypothesis patterns are
 | `--graph_pickle` | Optional subgraph pickle (RQ3) | — |
 | `--sis_frontier_frac` | AntS frontier seeds as fraction of budget | `0.01` |
 | `--sis_reseed_probability` | AntS global reseed probability *p* | `0.5` |
+| `--ants_M` | Max neighbors examined per ANTS expansion | `100` |
+| `--ants_num_seeds` | Initial seed count N (same on every graph) | — |
+| `--ants_seed_node_frac` | Initial seeds as a fraction of \|V\| | — |
+| `--ants_frontier_top_k` | Frontier cap after seeding; `0` keeps every seed | `64` |
+| `--op_list` | H1 operators: `greater`, `less`, `equal` | `greater,less,equal` |
 
 ### Example: single hypothesis from `test_hypotheses.json`
 
@@ -90,7 +95,7 @@ Three shell drivers wrap `main.py` (or the RQ3 batch launcher). Use `DRY_RUN=1` 
 - **Budget:** `MAX_BUDGET_RATIO=0.3` (30% of \|V\|)
 - **Hypotheses:** all entries in `test_hypotheses.json`
 - **Samplers:** `ANTS`, `FrontierS`, `RW_Starter`, `SBS`, `ShortestPathS`
-- **Path patterns only:** also `PHASE_OPT`
+- **Path patterns only:** also `PHASE_OPT_ST`
 - **Output:** `RQ1_key_samplers/results_<METHOD>/`
 
 ### RQ2 — ablation study
@@ -153,7 +158,7 @@ Useful flags: `SKIP_COMPLETED=1`, `DRY_RUN=1`, `MAX_PARALLEL=8`.
 | `RW_Starter` | Random walk with restart |
 | `SBS` | Snowball sampler |
 | `ShortestPathS` | Shortest-path sampler |
-| `PHASE_OPT` | PHASE (path patterns only) |
+| `PHASE_OPT_ST` | PHASE with a fixed spanning-tree expansion |
 
 ### Paper ablations (RQ2)
 
@@ -167,7 +172,8 @@ Useful flags: `SKIP_COMPLETED=1`, `DRY_RUN=1`, `MAX_PARALLEL=8`.
 
 Available via `main.py` but not launched by `run_rq1_key_samplers.sh`:
 
-- **Extra baselines:** `MHRWS`, `SRW`, `NBRW`, `DBS`, `FFS`, `RES`, `RNS`
+- **Extra baselines:** `ALLEY`, `MHRWS`, `SRW`, `NBRW`, `DBS`, `FFS`, `RES`, `RNS`
+- **Extra ANTS variants:** `ANTS_aligned`, `ANTS_ablation_systematic`
 - **Extra ablations:** `ANTS_ablation_feasible` (skip edge constraints), `ANTS_ablation_anchor_random` (no low-degree anchor tie-break)
 
 See `main.py` (`ALLOWED_METHODS`) and `config.py` for the full list.
