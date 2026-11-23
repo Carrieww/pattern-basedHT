@@ -93,13 +93,16 @@ def parse_args():
             "RNS",
             "DBS",
             "RES",
-            "PHASE_OPT",
+            "PHASE_OPT_ST",
+            "ALLEY",
             "ANTS",
+            "ANTS_aligned",
             "ANTS_ablation_reseed",
             "ANTS_ablation_feasible",
             "ANTS_ablation_dynamic_target",
             "ANTS_ablation_anchor",
             "ANTS_ablation_anchor_random",
+            "ANTS_ablation_systematic",
         ],
         help="sampling method(s). Can specify multiple methods.",
     )
@@ -135,6 +138,42 @@ def parse_args():
             "Probability of a global reseed when a ANTS frontier entry is stuck "
             "(no feasible extension) or has completed a full pattern match. "
             "Clipped to [0, 1]. Use ANTS_ablation_reseed for local-RW fallback instead of p=0."
+        ),
+    )
+    parser.add_argument(
+        "--ants_M",
+        type=int,
+        default=None,
+        help=(
+            "ANTS neighbor bound: max neighbors examined per expansion step. "
+            "Omit to keep the sampler default (100)."
+        ),
+    )
+    parser.add_argument(
+        "--ants_num_seeds",
+        type=int,
+        default=None,
+        help=(
+            "ANTS initial seed count N, the same absolute number on every graph. "
+            "Overrides --ants_seed_node_frac and --sis_frontier_frac."
+        ),
+    )
+    parser.add_argument(
+        "--ants_seed_node_frac",
+        type=float,
+        default=None,
+        help=(
+            "ANTS initial seed count as a fraction of |V| (the paper's N/|V|). "
+            "Omit to use --sis_frontier_frac of the node budget instead."
+        ),
+    )
+    parser.add_argument(
+        "--ants_frontier_top_k",
+        type=int,
+        default=None,
+        help=(
+            "ANTS frontier cap after seeding. Omit to keep the class default (64). "
+            "Pass 0 to keep every seed in the frontier."
         ),
     )
     ########## parameters for stopping the experiment ##########
@@ -185,6 +224,16 @@ def parse_args():
         help="Factor of the constant in a one-sample hypothesis testing.",
     )
 
+    parser.add_argument(
+        "--op_list",
+        type=str,
+        default="greater,less,equal",
+        help=(
+            "H1 operators for one-sample t-test, comma-separated "
+            "(greater, less, equal). equal = two-sided."
+        ),
+    )
+
     args = parser.parse_args()
 
     # Parse hypothesis_pattern from string into dict if provided via CLI
@@ -220,6 +269,17 @@ def parse_args():
         float(args.fac_list.split(",")[1]),
         float(args.fac_list.split(",")[2]),
     )
+
+    allowed_ops = {"greater", "less", "equal"}
+    args.op_list = [op.strip() for op in args.op_list.split(",") if op.strip()]
+    if not args.op_list:
+        raise ValueError("--op_list must contain at least one operator.")
+    invalid_ops = [op for op in args.op_list if op not in allowed_ops]
+    if invalid_ops:
+        raise ValueError(
+            f"Invalid operator(s) in --op_list: {invalid_ops}. "
+            f"Allowed: {sorted(allowed_ops)}."
+        )
 
     # Set start time for experiment (used in folder naming)
     args.exp_start_time = datetime.now()

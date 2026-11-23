@@ -1,3 +1,4 @@
+import heapq
 import random
 from collections import deque
 
@@ -453,6 +454,58 @@ class ANTS(Sampler):
         return self.backend.get_subgraph(graph, self._nodes)
 
 
+class ANTS_aligned(ANTS):
+    """
+    ANTS aligned with the 2026-07-29 SIS_efficient_v1 run.
+
+    Expansion matches ANTS (uniform frontier, lowest-degree anchor, first feasible
+    neighbor, immediate commit). Two inherited SIS_efficient_v1 behaviors differ:
+
+    - On failure, reseed globally with ``reseed_probability``; otherwise leave the
+      frontier entry unchanged (no local-neighbor step).
+    - The initial frontier is the top ``frontier_top_k`` seeds by a constant weight:
+      still-expandable matches get 1.0, everything else gets ``epsilon``.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.epsilon = 0.1
+
+    def _maybe_reseed_on_failure(self, idx, graph, all_nodes):
+        if random.random() < self.reseed_probability:
+            self._do_reseed(idx, graph, all_nodes)
+
+    def _finalize_frontier_entry(self, graph, entry):
+        entry = super()._finalize_frontier_entry(graph, entry)
+        matched = entry["matched"]
+        if matched and len(matched) < len(self.pattern_node_order):
+            entry["weight"] = 1.0
+        else:
+            entry["weight"] = self.epsilon
+        return entry
+
+    def _truncate_frontier_top_k(self):
+        if self.frontier_top_k is None or len(self.frontier) <= self.frontier_top_k:
+            return
+        self.frontier.sort(key=lambda x: x.get("weight", 0.0), reverse=True)
+        self.frontier = self.frontier[: self.frontier_top_k]
+
+    def _create_initial_seed_set(self, graph):
+        all_nodes = list(self.backend.get_nodes(graph))
+        seeds = random.sample(all_nodes, min(self.number_of_seeds, len(all_nodes)))
+        self.frontier = []
+        for node in seeds:
+            entry = self._create_frontier_entry(graph, node)
+            self._finalize_frontier_entry(graph, entry)
+            self.frontier.append(entry)
+        self._truncate_frontier_top_k()
+        n_matched = sum(1 for e in self.frontier if e["matched"])
+        self._log(
+            f"ANTS_aligned: initial frontier size={len(self.frontier)}, "
+            f"seeds with match={n_matched}, target nodes={self.number_of_nodes}"
+        )
+
+
 class ANTS_ablation_reseed(ANTS):
     """
     Ablation variant of ANTS with mid-run global reseed disabled.
@@ -574,6 +627,134 @@ class ANTS_ablation_anchor_random(ANTS):
             return None, None
         anchor_id = random.choice(list(candidates))
         return anchor_id, phi[anchor_id]
+
+
+class ANTS_ablation_systematic(ANTS):
+    """
+    Ablation: once a frontier entry matches a pattern role, search locally for one
+    complete instance and commit that instance in one step.
+
+    Base ANTS draws up to M neighbors of the anchor in random order and commits the
+    first feasible graph node immediately. This variant freezes one pattern-extension
+    order, then depth-first searches anchor neighborhoods in node-id order (still at
+    most M neighbors). A branch that cannot finish the pattern is undone and is not
+    written into the sample. The first completed mapping is committed whole: every
+    newly mapped node is recorded, then the entry is reseeded as a finished match.
+
+    The probe cap is M * R * R feasibility checks, where R is the number of still
+    unmatched pattern nodes.
+    """
+
+    def _systematic_candidates(self, anchor_node):
+        """Up to M neighbors of ``anchor_node``, in increasing node-id order."""
+        cache = getattr(self, "_systematic_neighbor_cache", None)
+        if cache is None:
+            cache = {}
+            self._systematic_neighbor_cache = cache
+        cached = cache.get(anchor_node)
+        if cached is not None:
+            return cached
+        raw = self.neighbor_dict.get(anchor_node, [])
+        if self.M is None or len(raw) <= self.M:
+            picked = sorted(raw)
+        else:
+            picked = heapq.nsmallest(self.M, raw)
+        cache[anchor_node] = picked
+        return picked
+
+    def _frozen_extension_order(self, matched):
+        """One adaptive pattern order, held fixed for this search."""
+        seen = set(matched)
+        order = []
+        while True:
+            nxt = self._choose_next_pattern_node(seen)
+            if nxt is None:
+                return order
+            order.append(nxt)
+            seen.add(nxt)
+
+    def _complete_instance(self, graph, entry):
+        """
+        Depth-first search for one completion of ``entry``.
+
+        Returns the newly mapped graph nodes in extension order, or None if no
+        completion is found within the probe cap. Rejected candidates are not recorded.
+        On success, ``entry`` is updated to the completed mapping.
+        """
+        phi = dict(entry["phi"])
+        matched = set(entry["matched"])
+        order = self._frozen_extension_order(matched)
+        if not order:
+            return None
+        remaining = len(order)
+        fanout = self.M if self.M is not None else remaining
+        probe_limit = int(fanout) * remaining * remaining
+        probes = 0
+        new_nodes = []
+
+        def dfs(depth):
+            nonlocal probes
+            if depth >= len(order):
+                return True
+            if probes >= probe_limit:
+                return False
+            p_t = order[depth]
+            _, anchor_node = self._choose_anchor(graph, phi, matched, p_t)
+            if anchor_node is None:
+                anchor_node = phi[random.choice(list(matched))]
+            neighbors = self._systematic_candidates(anchor_node)
+            if not neighbors:
+                probes += 1
+                return False
+            mapped_values = set(phi.values())
+            matched_neighbors = self._pattern_neighbors.get(p_t, set()) & matched
+            for v in neighbors:
+                if probes >= probe_limit:
+                    return False
+                probes += 1
+                if not self._is_feasible_extension(
+                    graph, phi, p_t, v, mapped_values, matched_neighbors, anchor_node
+                ):
+                    continue
+                phi[p_t] = v
+                matched.add(p_t)
+                new_nodes.append(v)
+                if dfs(depth + 1):
+                    return True
+                new_nodes.pop()
+                matched.remove(p_t)
+                del phi[p_t]
+            return False
+
+        if not dfs(0):
+            return None
+        entry["phi"] = phi
+        entry["matched"] = matched
+        if new_nodes:
+            entry["node"] = new_nodes[-1]
+        return new_nodes
+
+    def _commit_direct(self, idx, graph, all_nodes):
+        """Commit one completed instance, or reseed when the local search fails."""
+        entry = self.frontier[idx]
+        matched = entry["matched"]
+        if not matched or len(matched) >= len(self.pattern_node_order):
+            self._maybe_reseed_on_failure(idx, graph, all_nodes)
+            return False
+
+        new_nodes = self._complete_instance(graph, entry)
+        if new_nodes is None:
+            self._maybe_reseed_on_failure(idx, graph, all_nodes)
+            return False
+
+        for v in new_nodes:
+            if len(self._nodes) >= self.number_of_nodes:
+                break
+            self._record_node(v)
+        if len(self._nodes) >= self.number_of_nodes:
+            return True
+        self._maybe_reseed_on_failure(idx, graph, all_nodes)
+        return True
 
 
 class RandomWalkWithRestartSampler_new(RandomWalkWithRestartSampler):
@@ -877,244 +1058,383 @@ class MetropolisHastingsRandomWalkSampler_new(MetropolisHastingsRandomWalkSample
         return new_graph
 
         
-class PHASE_OPT(Sampler):
+def _node_satisfies(node_data, node_label, node_attr_items):
+    if node_label is not None and node_data.get("label") != node_label:
+        return False
+    for attr, value in node_attr_items:
+        graph_val = node_data.get(attr)
+        if graph_val is None:
+            return False
+        if isinstance(graph_val, str):
+            if value not in graph_val:
+                return False
+        elif graph_val != value:
+            return False
+    return True
+
+
+def _parse_pattern(condition):
+    nodes = condition["nodes"]
+    edges = condition.get("edges", [])
+    nodes_by_id = {n["id"]: n for n in nodes}
+    node_order = [n["id"] for n in nodes]
+    neighbors = {pid: set() for pid in nodes_by_id}
+    edge_by_pair = {}
+    for edge in edges:
+        a, b = edge["from"], edge["to"]
+        edge_by_pair[(a, b)] = edge
+        edge_by_pair[(b, a)] = edge
+        neighbors.setdefault(a, set()).add(b)
+        neighbors.setdefault(b, set()).add(a)
+    node_req = {
+        pid: (
+            pnode.get("label"),
+            tuple((pnode.get("attribute", {}) or {}).items()),
+        )
+        for pid, pnode in nodes_by_id.items()
+    }
+    edge_req = {
+        (a, b): tuple((edge.get("attribute", {}) or {}).items())
+        for (a, b), edge in edge_by_pair.items()
+    }
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "nodes_by_id": nodes_by_id,
+        "node_order": node_order,
+        "neighbors": neighbors,
+        "edge_by_pair": edge_by_pair,
+        "node_req": node_req,
+        "edge_req": edge_req,
+    }
+
+
+def _spanning_tree_bfs(node_ids, neighbors, root=None):
+    """BFS spanning tree; returns (order, parent_map) with parent[root]=None."""
+    if not node_ids:
+        return [], {}
+    root = root if root is not None else node_ids[0]
+    if root not in neighbors and root not in node_ids:
+        root = node_ids[0]
+
+    order = []
+    parent = {root: None}
+    q = deque([root])
+    seen = {root}
+    while q:
+        u = q.popleft()
+        order.append(u)
+        for v in sorted(neighbors.get(u, ()), key=str):
+            if v not in seen and v in neighbors:
+                seen.add(v)
+                parent[v] = u
+                q.append(v)
+
+    # Disconnected leftovers (should be rare for hypothesis patterns).
+    for pid in node_ids:
+        if pid not in seen:
+            parent[pid] = None
+            order.append(pid)
+            seen.add(pid)
+    return order, parent
+
+
+class PHASE_OPT_ST(Sampler):
     """
-    Args:
-        number_of_seeds (int): Number of seed nodes. Default is 50.
-        number_of_nodes (int): Number of nodes to sample. Default is 100.
-        seed (int): Random seed. Default is 42.
+    PHASE_opt extended with true fixed spanning-tree expansion.
+
+    Builds a BFS spanning tree of the hypothesis pattern. Role order is the tree
+    order; when extending ``p_t``, neighbors are sampled from the graph image of
+    ``tree_parent[p_t]`` (not from a sibling / last walk head). Soft w1/w2 weights
+    and multi-seed selection follow PHASE; chord edges are checked on extension.
+    No AntS adaptive order / low-degree anchor / probabilistic reseed.
     """
 
     def __init__(
         self,
-        condition: list,
+        condition: dict,
         number_of_seeds: int = 100,
         number_of_nodes: int = 100,
         seed: int = 42,
+        neighbor_sample: int = 30,
     ):
         self.number_of_seeds = number_of_seeds
         self.number_of_nodes = number_of_nodes
         self.seed = seed
+        self.neighbor_sample = max(1, int(neighbor_sample))
         self._set_seed()
-        self.index = None
-        self.path = condition["nodes"]
-        self.num_node_on_path = len(condition["nodes"])
-        self.edge_count = 0
-        self.node_count = 0
-        self.memory_map = {}
-        self.w1 = 10
+        self.w1 = 10.0
         self.w2 = 0.1
-        # Track node visiting order for incremental experiments
+
+        parsed = _parse_pattern(condition)
+        self.pattern_nodes_by_id = parsed["nodes_by_id"]
+        self.pattern_neighbors = parsed["neighbors"]
+        self.pattern_node_req = parsed["node_req"]
+        self.pattern_edge_req = parsed["edge_req"]
+        self.pattern_node_order_json = parsed["node_order"]
+        self.tree_order, self.tree_parent = _spanning_tree_bfs(
+            self.pattern_node_order_json, self.pattern_neighbors
+        )
+        self.root_id = self.tree_order[0] if self.tree_order else None
+
         self._node_sequence = []
+        self._seeds = []
+        self._seed_weights = []
+        self._states = []  # per-seed {node, phi, matched}
+        self.index = None
 
-    def _assign_node_weight(self, graph, node):
-        target_node_condition = self.path[0]
-        if graph.nodes[node]["label"] == target_node_condition["label"]:
-            flag = self._check_condition(
-                graph, target_node_condition["attribute"], node
-            )
-            if flag:
-                return self.w1
+    def _check_node(self, graph, node, pid):
+        label, attrs = self.pattern_node_req[pid]
+        return _node_satisfies(graph.nodes[node], label, attrs)
+
+    def _check_edge(self, graph, u, v, from_id, to_id):
+        if not graph.has_edge(u, v):
+            return False
+        for attr, value in self.pattern_edge_req.get((from_id, to_id), ()):
+            if graph.edges[u, v].get(attr) != value:
+                return False
+        return True
+
+    def _is_feasible_extension(self, graph, phi, matched, p_t, v):
+        if v in phi.values():
+            return False
+        if not self._check_node(graph, v, p_t):
+            return False
+        matched_nbrs = self.pattern_neighbors.get(p_t, set()) & matched
+        if not matched_nbrs:
+            # Starting a fresh match at root (or disconnected role).
+            return p_t == self.root_id or self.tree_parent.get(p_t) is None
+        for b in matched_nbrs:
+            if not self._check_edge(graph, phi[b], v, b, p_t):
+                return False
+        return True
+
+    def _next_pattern_node(self, matched):
+        if not matched:
+            return self.root_id
+        for p in self.tree_order:
+            if p in matched:
+                continue
+            parent = self.tree_parent.get(p)
+            if parent is None or parent in matched:
+                return p
+        return None
+
+    def _assign_seed_weight(self, graph, node):
+        if self.root_id is not None and self._check_node(graph, node, self.root_id):
+            return self.w1
         return self.w2
-
-    def _check_condition(self, graph, conditions, node):
-        """
-        Checking whether the node satisfy the condition on path.
-        """
-        flag = True
-        for attr, value in conditions.items():
-            if attr not in graph.nodes[node]:
-                flag = False
-                break
-
-            # vague match for citation 3-1-1
-            if graph.nodes[node][attr] != value and (
-                value not in graph.nodes[node][attr]
-                if isinstance(graph.nodes[node][attr], str)
-                else True
-            ):
-                flag = False
-                break
-        return flag
-
-    def _assign_neighbor_weight(self, graph, neighbor=None):
-        """
-        assign weight to neighboring nodes.
-        """
-        assert (
-            neighbor is not None
-        ), f"neighbor must be provided for assigning path weights."
-
-        # path hypo
-        assert len(self.path) > 0, f"Path condition must not be empty."
-
-        # obtain the target node condition on the path
-        if self.memory_map[self.index][-1] == self.w1:
-            consecutive_count = 0
-            for i in range(len(self.memory_map[self.index]) - 1, -1, -1):
-                if self.memory_map[self.index][i] == self.w1:
-                    consecutive_count += 1
-                else:
-                    break
-            if consecutive_count == self.num_node_on_path:
-                consecutive_count = 0
-
-            target_node_condition = self.path[consecutive_count]
-
-        else:
-            target_node_condition = self.path[0]
-
-        # check whether the neighbor satisfy the target node condition
-        if graph.nodes[neighbor]["label"] == target_node_condition["label"]:
-            flag = self._check_condition(
-                graph, target_node_condition["attribute"], neighbor
-            )
-            if flag:
-                return self.w1
-        return self.w2
-
-    def _reweight(self, graph):
-        """
-        Create new seed weights.
-        """
-        if self.index is not None:
-            pass
-
-        else:
-            self._seed_weights = []
-            for i, val in enumerate(self._seeds):
-                weight = self._assign_node_weight(graph, val)
-                self._seed_weights.append(weight)
-                self.memory_map[i] = [weight]
-
-        weight_sum = np.sum(self._seed_weights)
-        self._norm_seed_weights = [
-            float(weight) / weight_sum for weight in self._seed_weights
-        ]
 
     def _create_initial_seed_set(self, graph):
-        """
-        Choosing initial seeds randomly.
-        """
-        self._seeds = random.sample(self._all_nodes, self.number_of_seeds)
+        n_seeds = min(
+            self.number_of_seeds,
+            self.number_of_nodes,
+            len(self._all_nodes),
+        )
+        self._seeds = random.sample(self._all_nodes, n_seeds)
+        self._seed_weights = []
+        self._states = []
+        for node in self._seeds:
+            w = self._assign_seed_weight(graph, node)
+            self._seed_weights.append(w)
+            phi, matched = {}, set()
+            if w == self.w1 and self.root_id is not None:
+                phi = {self.root_id: node}
+                matched = {self.root_id}
+            self._states.append({"node": node, "phi": phi, "matched": matched})
+            self._record_node(node)
+        self._renormalize_weights()
 
-    def _update_memory(self, weight):
-        """
-        Updating the memory_map.
-        """
-        if len(self.memory_map[self.index]) == self.num_node_on_path:
-            self.memory_map[self.index].append(weight)
-            self.memory_map[self.index] = self.memory_map[self.index][1:]
-        elif len(self.memory_map[self.index]) < self.num_node_on_path:
-            self.memory_map[self.index].append(weight)
+    def _renormalize_weights(self):
+        s = float(np.sum(self._seed_weights))
+        if s <= 0:
+            n = len(self._seed_weights)
+            self._norm_seed_weights = [1.0 / n] * n if n else []
         else:
-            raise Exception(
-                "memory_map can only memorize the previous len(path_length) weights."
-            )
+            self._norm_seed_weights = [float(w) / s for w in self._seed_weights]
+
+    def _record_node(self, node):
+        if node in self._nodes:
+            return
+        # Record each induced edge once, when the later endpoint joins the sample.
+        # Checkpoints write this list instead of copying the NetworkX subgraph.
+        edges = getattr(self, "_induced_edges", None)
+        nbrs = getattr(self, "neighbor_dict", None)
+        graph = getattr(self, "_src_graph", None)
+        if edges is not None and nbrs is not None and graph is not None:
+            seen = self._nodes
+            if graph.is_directed():
+                for u in graph.successors(node):
+                    if u in seen:
+                        edges.append((node, u))
+                for u in graph.predecessors(node):
+                    if u in seen and u != node:
+                        edges.append((u, node))
+            else:
+                for u in nbrs.get(node, ()):
+                    if u == node or u in seen:
+                        edges.append((node, u))
+        self._nodes.add(node)
+        self._node_sequence.append(node)
+
+    def _tree_anchor(self, phi, matched, p_t):
+        """
+        Graph node to expand from for true spanning-tree expansion.
+
+        For the root (empty match), use the seed head. Otherwise expand from
+        the image of the tree parent of ``p_t`` (not the last walk position).
+        """
+        if p_t is None:
+            return None
+        parent = self.tree_parent.get(p_t)
+        if parent is None:
+            # Root / disconnected role: no tree parent yet.
+            return None
+        if parent not in matched:
+            return None
+        return phi[parent]
 
     def _do_update(self, graph):
-        """
-        randomly select a seed node and pick a subset of neighbors for weight assigning process before selecting one
-        """
-        # randomly pick one seed
-        sample = np.random.choice(
-            self._seeds, 1, replace=False, p=self._norm_seed_weights
-        )[0]
-        self.index = self._seeds.index(sample)
+        if not self._seeds:
+            return
+        self.index = int(
+            np.random.choice(len(self._seeds), p=self._norm_seed_weights)
+        )
+        state = self._states[self.index]
+        head = state["node"]
+        phi = state["phi"]
+        matched = state["matched"]
 
-        # remove visited nodes from neighbor nodes
-        not_visited_nodes = set(self.neighbor_dict.get(sample, [])) - self._nodes
-        neighbors = list(not_visited_nodes)
+        # Completed match: soft-reset partial match, keep walking from head.
+        if matched and len(matched) >= len(self.tree_order):
+            phi = {}
+            matched = set()
+            state["phi"] = phi
+            state["matched"] = matched
 
-        # pick a neighboring node from a subset of neighbors
-        num_neighbor = 30
-        if len(neighbors) == 0:
-            fallback_neighbors = self.neighbor_dict.get(sample, [])
-            if not fallback_neighbors:
-                new_seed = random.choice(self._all_nodes)
-                self.new_weight = self._assign_node_weight(graph, new_seed)
+        p_t = self._next_pattern_node(matched)
+        # Spanning-tree expansion: neighbor pool is from φ[parent(p_t)], not
+        # from the PHASE walk head (which may be a previously expanded sibling).
+        anchor = self._tree_anchor(phi, matched, p_t)
+        expand_from = anchor if anchor is not None else head
+
+        not_visited = [
+            u for u in self.neighbor_dict.get(expand_from, []) if u not in self._nodes
+        ]
+        pool = (
+            not_visited
+            if not_visited
+            else list(self.neighbor_dict.get(expand_from, []))
+        )
+        if not pool:
+            # Escape: jump to a random node (PHASE-like fallback).
+            new_node = random.choice(self._all_nodes)
+            w = self._assign_seed_weight(graph, new_node)
+            self._seeds[self.index] = new_node
+            self._seed_weights[self.index] = w
+            if w == self.w1 and self.root_id is not None:
+                state["phi"] = {self.root_id: new_node}
+                state["matched"] = {self.root_id}
             else:
-                new_seed = random.choice(fallback_neighbors)
-                self.new_weight = self._assign_neighbor_weight(graph, neighbor=new_seed)
+                state["phi"] = {}
+                state["matched"] = set()
+            state["node"] = new_node
+            self._record_node(new_node)
+            self._renormalize_weights()
+            return
+
+        neighbors = random.sample(pool, k=min(self.neighbor_sample, len(pool)))
+        weights = []
+        feasible_flags = []
+        for nb in neighbors:
+            ok = (
+                p_t is not None
+                and self._is_feasible_extension(graph, phi, matched, p_t, nb)
+            )
+            feasible_flags.append(ok)
+            weights.append(self.w1 if ok else self.w2)
+
+        wsum = float(np.sum(weights))
+        probs = [w / wsum for w in weights]
+        pick_i = int(np.random.choice(len(neighbors), p=probs))
+        new_node = neighbors[pick_i]
+        picked_feasible = feasible_flags[pick_i]
+        new_w = weights[pick_i]
+
+        self._record_node(new_node)
+        self._seed_weights[self.index] = new_w
+
+        if picked_feasible and p_t is not None:
+            phi[p_t] = new_node
+            matched.add(p_t)
+            state["phi"] = phi
+            state["matched"] = matched
+            # Seed head follows the newly matched node (PHASE-style), but the
+            # next expansion will re-anchor to the tree parent of the next role.
+            state["node"] = new_node
+            self._seeds[self.index] = new_node
         else:
-            neighbors = random.sample(neighbors, k=min(num_neighbor, len(neighbors)))
-            neighbor_weight = [
-                self._assign_neighbor_weight(graph, neighbor=i) for i in neighbors
-            ]
+            # PHASE-like break: drop partial match on soft (w2) step.
+            # Walk head moves to new_node; matching restarts from root if possible.
+            state["phi"] = {}
+            state["matched"] = set()
+            state["node"] = new_node
+            self._seeds[self.index] = new_node
+            if self.root_id is not None and self._check_node(graph, new_node, self.root_id):
+                state["phi"] = {self.root_id: new_node}
+                state["matched"] = {self.root_id}
+                self._seed_weights[self.index] = self.w1
 
-            neighbor_weight_sum = np.sum(neighbor_weight)
-            self._norm_neighbor_weights = [
-                float(weight) / neighbor_weight_sum for weight in neighbor_weight
-            ]
-
-            new_seed = np.random.choice(
-                neighbors, 1, replace=False, p=self._norm_neighbor_weights
-            )[0]
-
-            self.new_weight = neighbor_weight[neighbors.index(new_seed)]
-
-        # memorize the weight of all necessary states (current and previous)
-        self._update_memory(self.new_weight)
-
-        if (sample, new_seed) in self._edges:
-            self.edge_count += 1
-        if new_seed in self._nodes:
-            self.node_count += 1
-        self._edges.add((sample, new_seed))
-        if sample not in self._nodes:
-            self._nodes.add(sample)
-            self._node_sequence.append(sample)
-        if new_seed not in self._nodes:
-            self._nodes.add(new_seed)
-            self._node_sequence.append(new_seed)
-        self._seeds[self.index] = new_seed
+        self._renormalize_weights()
 
     def sample(
         self,
         graph,
-        args,
         *,
         checkpoint_step: int = None,
         on_checkpoint=None,
     ):
         self._nodes = set()
-        self._edges = set()
         self._node_sequence = []
+        self._induced_edges = []
+        self._src_graph = graph
         self._deploy_backend(graph)
         self._check_number_of_nodes(graph)
         self._all_nodes = list(self.backend.get_nodes(graph))
         self.neighbor_dict = _build_neighbor_cache(graph, self._all_nodes)
         self._create_initial_seed_set(graph)
-        self._reweight(graph)
 
-        next_checkpoint = None
-        if checkpoint_step is not None and checkpoint_step > 0:
-            next_checkpoint = checkpoint_step
+        next_checkpoint = (
+            checkpoint_step if (checkpoint_step is not None and checkpoint_step > 0) else None
+        )
+
+        def _maybe_checkpoint():
+            nonlocal next_checkpoint
+            if next_checkpoint is None or on_checkpoint is None:
+                return False
+            if len(self._nodes) < next_checkpoint:
+                return False
+            should_stop = bool(
+                on_checkpoint(
+                    graph,
+                    self._nodes,
+                    self._node_sequence,
+                    len(self._nodes),
+                )
+            )
+            while next_checkpoint is not None and len(self._nodes) >= next_checkpoint:
+                next_checkpoint += checkpoint_step
+            return should_stop
+
+        if _maybe_checkpoint():
+            return self.backend.get_subgraph(graph, self._nodes)
 
         while len(self._nodes) < self.number_of_nodes:
             self._do_update(graph)
+            if _maybe_checkpoint():
+                return self.backend.get_subgraph(graph, self._nodes)
 
-            if next_checkpoint is not None and on_checkpoint is not None:
-                if len(self._nodes) >= next_checkpoint:
-                    should_stop = bool(
-                        on_checkpoint(
-                            graph,
-                            self._nodes,
-                            self._node_sequence,
-                            len(self._nodes),
-                        )
-                    )
-                    if should_stop:
-                        return self.backend.get_subgraph(graph, self._nodes)
-                    while (
-                        next_checkpoint is not None
-                        and len(self._nodes) >= next_checkpoint
-                    ):
-                        next_checkpoint += checkpoint_step
-
-        # new_graph = self.backend.get_subgraph(graph, self._nodes)
-        # return new_graph
-        if on_checkpoint is not None: 
+        if on_checkpoint is not None:
             if next_checkpoint is None or len(self._nodes) < next_checkpoint:
                 on_checkpoint(
                     graph,
@@ -1122,9 +1442,430 @@ class PHASE_OPT(Sampler):
                     self._node_sequence,
                     len(self._nodes),
                 )
+        return self.backend.get_subgraph(graph, self._nodes)
 
-        new_graph = self.backend.get_subgraph(graph, self._nodes)
-        return new_graph
+
+
+class ALLEY(Sampler):
+    """
+    Alley online RandomWalkWithIntersect (SIGMOD'21).
+
+    Implements:
+      - ChooseSamplingOrder (selectivity-greedy)
+      - Intersect: matched-neighbor adj ∩ unmatched-neighbor label domains V
+    Does NOT implement: tangled-pattern synopses, branching, cardinality weights.
+
+    The first vertex of each walk is drawn uniformly from the whole graph and
+    counts toward the node budget. When it satisfies the starting query vertex's
+    label and property constraints, later roles follow Intersect. Every mapped
+    vertex is kept until ``number_of_nodes``.
+
+    Process-level cache: neighbor lists + match sets + V domains + sampling order
+    are built once per (graph object, pattern) and reused across runs/instances.
+    """
+
+    # (id(graph), pattern_key) -> cached prep dict
+    _PREP_CACHE: dict = {}
+
+    def __init__(
+        self,
+        condition: dict,
+        number_of_nodes: int = 100,
+        seed: int = 42,
+        max_walk_attempts_factor: int = 50,
+    ):
+        self.number_of_nodes = number_of_nodes
+        self.seed = seed
+        self.max_walk_attempts_factor = max(1, int(max_walk_attempts_factor))
+        self._set_seed()
+
+        parsed = _parse_pattern(condition)
+        self.pattern_nodes_by_id = parsed["nodes_by_id"]
+        self.pattern_neighbors = parsed["neighbors"]
+        self.pattern_node_req = parsed["node_req"]
+        self.pattern_edge_req = parsed["edge_req"]
+        self.pattern_node_order_json = parsed["node_order"]
+        self._pattern_cache_key = self._make_pattern_cache_key(parsed)
+
+        self.sampling_order = []  # ChooseSamplingOrder result
+        self._pattern_match_sets = None
+        # V[pid][nbr] = domain of pid w.r.t. pattern edge (pid, nbr):
+        # nodes matching pid that have ≥1 valid neighbor matching nbr.
+        self._V = None
+        # Cached root local space P_{o1} = ∩_b V^{o1}_b (sorted list).
+        self._P_o1 = None
+        self._node_sequence = []
+        # Shuffled vertex order for O(1) fallback. Independent of the walk RNG.
+        self._fallback_pool = []
+        self._fallback_cursor = 0
+
+    @staticmethod
+    def _make_pattern_cache_key(parsed):
+        node_part = tuple(
+            (pid, parsed["node_req"][pid]) for pid in parsed["node_order"]
+        )
+        edge_part = tuple(
+            sorted(
+                (a, b, parsed["edge_req"].get((a, b), ()))
+                for a in parsed["neighbors"]
+                for b in parsed["neighbors"][a]
+                if str(a) <= str(b)
+            )
+        )
+        # Version bump when prep payload / Intersect strategy changes.
+        return (2, node_part, edge_part)
+
+    def _check_edge(self, graph, u, v, from_id, to_id):
+        if not graph.has_edge(u, v):
+            return False
+        for attr, value in self.pattern_edge_req.get((from_id, to_id), ()):
+            if graph.edges[u, v].get(attr) != value:
+                return False
+        return True
+
+    def _build_domains(self, graph, all_nodes):
+        """Precompute role match sets and per-edge domains V^{pid}_{nbr}."""
+        match_sets = {pid: set() for pid in self.pattern_node_req}
+        for v in all_nodes:
+            data = graph.nodes[v]
+            for pid, (label, attrs) in self.pattern_node_req.items():
+                if _node_satisfies(data, label, attrs):
+                    match_sets[pid].add(v)
+        self._pattern_match_sets = match_sets
+
+        # V[a][b] ⊆ match_sets[a]: nodes a that touch ≥1 valid b-neighbor.
+        self._V = {pid: {} for pid in self.pattern_node_req}
+        for a in self.pattern_node_req:
+            for b in self.pattern_neighbors.get(a, ()):
+                domain = set()
+                for u in match_sets[a]:
+                    for v in self.neighbor_dict.get(u, []):
+                        if v not in match_sets[b]:
+                            continue
+                        if self._check_edge(graph, u, v, a, b):
+                            domain.add(u)
+                            break
+                self._V[a][b] = domain
+
+        self.sampling_order = self._choose_sampling_order()
+        self._P_o1 = self._compute_root_candidates()
+
+    def _compute_root_candidates(self):
+        """
+        P_{o1} = ∩_{b ~ o1} V^{o1}_b (Alley: identical on every walk → compute once).
+        Intersect domains in increasing-size order; return a sorted list.
+        """
+        if not self.sampling_order:
+            return []
+        root = self.sampling_order[0]
+        nbrs = self.pattern_neighbors.get(root, set())
+        if not nbrs:
+            return sorted(self._pattern_match_sets.get(root, ()))
+        ordered_nbrs = sorted(
+            nbrs, key=lambda b: (len(self._V[root].get(b, ())), str(b))
+        )
+        cand = None
+        for b in ordered_nbrs:
+            domain = self._V[root].get(b, set())
+            cand = set(domain) if cand is None else (cand & domain)
+            if not cand:
+                return []
+        return sorted(cand)
+
+    def _load_or_build_prep(self, graph):
+        """
+        Load process-level cached prep for (graph, pattern), or build once.
+
+        Returns:
+            (cache_hit: bool, build_seconds: float)
+        """
+        import time
+
+        key = (id(graph), self._pattern_cache_key)
+        cached = ALLEY._PREP_CACHE.get(key)
+        if cached is not None:
+            self._all_nodes = cached["all_nodes"]
+            self.neighbor_dict = cached["neighbor_dict"]
+            self._pattern_match_sets = cached["match_sets"]
+            self._V = cached["V"]
+            self.sampling_order = cached["sampling_order"]
+            self._P_o1 = cached["P_o1"]
+            return True, 0.0
+
+        t0 = time.perf_counter()
+        self._all_nodes = sorted(graph.nodes())
+        self.neighbor_dict = _build_neighbor_cache(graph, self._all_nodes)
+        self._build_domains(graph, self._all_nodes)
+        build_s = time.perf_counter() - t0
+
+        ALLEY._PREP_CACHE[key] = {
+            "all_nodes": self._all_nodes,
+            "neighbor_dict": self.neighbor_dict,
+            "match_sets": self._pattern_match_sets,
+            "V": self._V,
+            "sampling_order": list(self.sampling_order),
+            "P_o1": list(self._P_o1),
+        }
+        return False, build_s
+
+    def _choose_sampling_order(self):
+        """
+        Alley ChooseSamplingOrder:
+          rank(u) = min over neighbors u' of |V^u_{u'}|
+          start = argmin rank (tie: min |R| proxy via |V|, then pattern degree)
+          then repeatedly pick unused vertex with most selected neighbors
+          (tie: smaller rank).
+        """
+        pids = list(self.pattern_node_order_json)
+        if not pids:
+            return []
+
+        def rank(u):
+            nbrs = self.pattern_neighbors.get(u, set())
+            if not nbrs:
+                return (len(self._pattern_match_sets.get(u, ())), 0, -0)
+            sizes = [len(self._V[u].get(n, ())) for n in nbrs]
+            return (min(sizes) if sizes else 0, sum(sizes), -len(nbrs))
+
+        ranks = {u: rank(u) for u in pids}
+        # Start: minimum rank; tie-break already in rank tuple (sum |V|, -deg).
+        start = min(pids, key=lambda u: (ranks[u], str(u)))
+        order = [start]
+        selected = {start}
+        while len(order) < len(pids):
+            remaining = [u for u in pids if u not in selected]
+            def key(u):
+                n_sel = len(self.pattern_neighbors.get(u, set()) & selected)
+                return (-n_sel, ranks[u], str(u))
+            nxt = min(remaining, key=key)
+            order.append(nxt)
+            selected.add(nxt)
+        return order
+
+    def _record_node(self, node):
+        if node not in self._nodes:
+            self._nodes.add(node)
+            self._node_sequence.append(node)
+            return True
+        return False
+
+    def _adj(self, graph, u_graph, from_id, to_id, mapped):
+        """adj^{to}_{from}(u): neighbors of u matching to_id with valid edge."""
+        out = []
+        match_to = self._pattern_match_sets.get(to_id, ())
+        for v in self.neighbor_dict.get(u_graph, []):
+            if v in mapped:
+                continue
+            if v not in match_to:
+                continue
+            if self._check_edge(graph, u_graph, v, from_id, to_id):
+                out.append(v)
+        return out
+
+    def _intersect_from_V(self, p_t, mapped):
+        """V-side intersection only (root / no matched pattern-neighbor). Smallest V first."""
+        nbrs = self.pattern_neighbors.get(p_t, set())
+        if not nbrs:
+            return sorted(
+                v for v in self._pattern_match_sets.get(p_t, ()) if v not in mapped
+            )
+        ordered_nbrs = sorted(
+            nbrs, key=lambda b: (len(self._V[p_t].get(b, ())), str(b))
+        )
+        cand = None
+        for b in ordered_nbrs:
+            domain = self._V[p_t].get(b, set())
+            cand = set(domain) if cand is None else (cand & domain)
+            if not cand:
+                return []
+        return sorted(v for v in cand if v not in mapped)
+
+    def _intersect(self, graph, phi, matched, p_t):
+        """
+        Alley Intersect for role p_t given partial embedding phi:
+          (∩_{matched nbr b} adj^{p_t}_b(φ[b])) ∩ (∩_{unmatched nbr b} V^{p_t}_b)
+
+        Equivalent fast strategy (same set P):
+          - root / empty match: use cached P_{o1} when p_t is the start role
+          - otherwise with matched neighbors: start from the smallest adj,
+            intersect other adjs, then filter by V membership (no big V∩V)
+        """
+        mapped = set(phi.values())
+        nbrs = self.pattern_neighbors.get(p_t, set())
+
+        if not matched:
+            if (
+                self.sampling_order
+                and p_t == self.sampling_order[0]
+                and self._P_o1 is not None
+            ):
+                return [v for v in self._P_o1 if v not in mapped]
+            return self._intersect_from_V(p_t, mapped)
+
+        matched_nbrs = [b for b in nbrs if b in matched]
+        unmatched_nbrs = [b for b in nbrs if b not in matched]
+
+        if not matched_nbrs:
+            # Pattern-disconnected from the current match; fall back to V-side.
+            return self._intersect_from_V(p_t, mapped)
+
+        adj_lists = []
+        for b in matched_nbrs:
+            local = self._adj(graph, phi[b], b, p_t, mapped)
+            if not local:
+                return []
+            adj_lists.append(local)
+
+        # Start from the smallest adjacency list.
+        adj_lists.sort(key=len)
+        seed = adj_lists[0]
+        other_adj = [set(a) for a in adj_lists[1:]]
+
+        out = []
+        for v in seed:
+            skip = False
+            for s in other_adj:
+                if v not in s:
+                    skip = True
+                    break
+            if skip:
+                continue
+            for b in unmatched_nbrs:
+                if v not in self._V[p_t].get(b, ()):
+                    skip = True
+                    break
+            if skip:
+                continue
+            out.append(v)
+        # Stable order for seed-reproducible random.choice.
+        out.sort()
+        return out
+
+    def _one_walk(self, graph):
+        if not self.sampling_order:
+            return False
+        if len(self._nodes) >= self.number_of_nodes:
+            return False
+
+        root = self.sampling_order[0]
+        pick = random.choice(self._all_nodes)
+        self._record_node(pick)
+        if pick not in self._pattern_match_sets.get(root, ()):
+            return False
+
+        phi = {root: pick}
+        matched = {root}
+        for p_t in self.sampling_order[1:]:
+            if len(self._nodes) >= self.number_of_nodes:
+                return len(matched) >= len(self.sampling_order)
+
+            cands = self._intersect(graph, phi, matched, p_t)
+            if not cands:
+                return False
+            pick = random.choice(cands)
+            phi[p_t] = pick
+            matched.add(p_t)
+            self._record_node(pick)
+
+        return len(matched) >= len(self.sampling_order)
+
+    def sample(
+        self,
+        graph,
+        *,
+        checkpoint_step: int = None,
+        on_checkpoint=None,
+    ):
+        self._set_seed()
+        self._nodes = set()
+        self._node_sequence = []
+        self._fallback_count = 0
+        self._walk_attempts = 0
+        self._deploy_backend(graph)
+        self._check_number_of_nodes(graph)
+        cache_hit, build_s = self._load_or_build_prep(graph)
+        if cache_hit:
+            print(
+                f"[{type(self).__name__}] prep cache HIT (graph_id={id(graph)}, "
+                f"|V|={len(self._all_nodes)}, order={self.sampling_order})"
+            )
+        else:
+            print(
+                f"[{type(self).__name__}] prep cache MISS: built neighbor/V domains in {build_s:.2f}s "
+                f"(graph_id={id(graph)}, |V|={len(self._all_nodes)}, "
+                f"order={self.sampling_order})"
+            )
+        self._init_fallback_pool()
+
+        next_checkpoint = (
+            checkpoint_step if (checkpoint_step is not None and checkpoint_step > 0) else None
+        )
+
+        def _maybe_checkpoint():
+            nonlocal next_checkpoint
+            if next_checkpoint is None or on_checkpoint is None:
+                return False
+            if len(self._nodes) < next_checkpoint:
+                return False
+            should_stop = bool(
+                on_checkpoint(
+                    graph,
+                    self._nodes,
+                    self._node_sequence,
+                    len(self._nodes),
+                )
+            )
+            while next_checkpoint is not None and len(self._nodes) >= next_checkpoint:
+                next_checkpoint += checkpoint_step
+            return should_stop
+
+        max_attempts = max(
+            self.number_of_nodes * self.max_walk_attempts_factor,
+            self.number_of_nodes,
+        )
+        attempts = 0
+
+        while len(self._nodes) < self.number_of_nodes and attempts < max_attempts:
+            attempts += 1
+            self._walk_attempts += 1
+            before = len(self._nodes)
+            self._one_walk(graph)
+            if len(self._nodes) == before:
+                self._add_fallback_node()
+            if _maybe_checkpoint():
+                print(
+                    f"[{type(self).__name__}] early stop: nodes={len(self._nodes)}/{self.number_of_nodes}, "
+                    f"walks={self._walk_attempts}, fallbacks={self._fallback_count}"
+                )
+                return self.backend.get_subgraph(graph, self._nodes)
+
+        fill_fallbacks_before = self._fallback_count
+        while len(self._nodes) < self.number_of_nodes:
+            if not self._add_fallback_node():
+                break
+            if _maybe_checkpoint():
+                print(
+                    f"[{type(self).__name__}] early stop: nodes={len(self._nodes)}/{self.number_of_nodes}, "
+                    f"walks={self._walk_attempts}, fallbacks={self._fallback_count} "
+                    f"(post-walk fill={self._fallback_count - fill_fallbacks_before})"
+                )
+                return self.backend.get_subgraph(graph, self._nodes)
+
+        if on_checkpoint is not None:
+            if next_checkpoint is None or len(self._nodes) < next_checkpoint:
+                on_checkpoint(
+                    graph,
+                    self._nodes,
+                    self._node_sequence,
+                    len(self._nodes),
+                )
+        post_fill = self._fallback_count - fill_fallbacks_before
+        print(
+            f"[{type(self).__name__}] done: nodes={len(self._nodes)}/{self.number_of_nodes}, "
+            f"walks={self._walk_attempts}, fallbacks={self._fallback_count} "
+            f"(during walks={fill_fallbacks_before}, post-walk fill={post_fill})"
+        )
+        return self.backend.get_subgraph(graph, self._nodes)
 
 
 class RandomNodeSampler_new(RandomNodeSampler):

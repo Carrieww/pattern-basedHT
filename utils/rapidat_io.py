@@ -247,3 +247,103 @@ def save_graph_for_rapidat(graph, args):
     # Save pattern as query graph (same format, nodes from 0, same LabelIds)
     query_path = _save_pattern_for_rapidat(args, out_dir, label_to_id, key_to_attrs)
     return out_path, query_path
+
+
+class _NodeMap(dict):
+    """dict that is also callable, like a NetworkX NodeView."""
+
+    def __call__(self):
+        return iter(self.keys())
+
+
+class _EdgeMap(dict):
+    """Undirected lookup: graph.edges[(u, v)] matches either endpoint order."""
+
+    def __getitem__(self, key):
+        try:
+            return dict.__getitem__(self, key)
+        except KeyError:
+            u, v = key
+            return dict.__getitem__(self, (v, u))
+
+
+class MappedSubgraph:
+    """Attribute view keyed by RapidMatch ids 0..n-1. Not a NetworkX graph."""
+
+    def __init__(self, node_attrs, edge_attrs):
+        self.nodes = _NodeMap(node_attrs)
+        self.edges = _EdgeMap(edge_attrs)
+
+
+def export_induced_rapidat(graph, nodes, induced_edges, args):
+    """Write the induced subgraph on ``nodes`` without copying a NetworkX graph.
+
+    Vertex ids are sorted original ids, matching ``relabel_graph_to_rapidat_order``.
+    ``induced_edges`` may include endpoints outside ``nodes`` (a longer sample);
+    those edges are dropped so a budget prefix stays exact.
+    """
+    order = sorted(nodes)
+    n = len(order)
+    index = {old: i for i, old in enumerate(order)}
+    directed = graph.is_directed()
+    node_attrs = {i: graph.nodes[old] for i, old in enumerate(order)}
+
+    deg = [0] * n
+    mapped_edges = []
+    edge_attrs = {}
+    seen = set()
+    for u, v in induced_edges:
+        iu = index.get(u)
+        iv = index.get(v)
+        if iu is None or iv is None:
+            continue
+        if directed:
+            key = (iu, iv)
+        elif iu <= iv:
+            key = (iu, iv)
+        else:
+            key = (iv, iu)
+        if key in seen:
+            continue
+        seen.add(key)
+        mapped_edges.append(key)
+        if key[0] == key[1]:
+            deg[key[0]] += 2
+        else:
+            deg[key[0]] += 1
+            deg[key[1]] += 1
+        try:
+            edge_attrs[key] = graph.edges[u, v]
+        except (KeyError, TypeError):
+            edge_attrs[key] = {}
+
+    m = len(mapped_edges)
+    mapped = MappedSubgraph(node_attrs, edge_attrs)
+    pattern = args.hypothesis_pattern.get(args.condition_name, {})
+    label_keys, key_to_attrs = get_label_keys_from_pattern(pattern, mapped)
+    label_to_id = build_label_to_id(label_keys)
+
+    out_dir = os.path.join(ROOT_DIR, args.output_folder)
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, f"{args.dataset}_{args.condition_name}_data.graph")
+    with open(out_path, "w", buffering=1024 * 1024) as f:
+        f.write(f"t {n} {m}\n")
+        chunk = []
+        for i in range(n):
+            label_id = get_rapidat_label_id(node_attrs[i], label_to_id, key_to_attrs)
+            chunk.append(f"v {i} {label_id} {deg[i]}\n")
+            if len(chunk) >= 100000:
+                f.write("".join(chunk))
+                chunk.clear()
+        for a, b in mapped_edges:
+            chunk.append(f"e {a} {b}\n")
+            if len(chunk) >= 100000:
+                f.write("".join(chunk))
+                chunk.clear()
+        if chunk:
+            f.write("".join(chunk))
+
+    if getattr(args, "logger", None):
+        args.logger.info(f"RapidMatch-format graph saved to {out_path} (N={n}, M={m})")
+    query_path = _save_pattern_for_rapidat(args, out_dir, label_to_id, key_to_attrs)
+    return out_path, query_path, mapped, n, m

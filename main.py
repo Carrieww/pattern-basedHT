@@ -8,19 +8,25 @@ from collections import defaultdict
 
 from config import parse_args
 from hypothesis_testing import hypothesis_testing
-from instance_extraction import extract_attributes, getAnySubgraph_new
+from instance_extraction import (
+    extract_attributes,
+    getAnySubgraph_new,
+)
 from utils.ground_truth import get_ground_truth
 from samplers import (
     ANTS,
+    ANTS_aligned,
     ANTS_ablation_reseed,
     ANTS_ablation_feasible,
     ANTS_ablation_dynamic_target,
     ANTS_ablation_anchor,
     ANTS_ablation_anchor_random,
+    ANTS_ablation_systematic,
     RandomWalkWithRestartSampler_new,
     SnowBallSampler_new,
     MetropolisHastingsRandomWalkSampler_new,
-    PHASE_OPT,
+    PHASE_OPT_ST,
+    ALLEY,
     RandomNodeSampler_new,
     RandomEdgeSamplerByNodes_new,
     RandomWalkSampler_new,
@@ -33,23 +39,30 @@ from samplers import (
 from utils import clean, setup_device, setup_seed
 from utils.dataloader import DataLoader
 from utils.logging import Logger
-from utils.rapidat_io import relabel_graph_to_rapidat_order, save_graph_for_rapidat
+from utils.rapidat_io import (
+    export_induced_rapidat,
+    relabel_graph_to_rapidat_order,
+    save_graph_for_rapidat,
+)
 
 
 ANTS_METHOD_TO_CLASS = {
     "ANTS": ANTS,
+    "ANTS_aligned": ANTS_aligned,
     "ANTS_ablation_reseed": ANTS_ablation_reseed,
     "ANTS_ablation_feasible": ANTS_ablation_feasible,
     "ANTS_ablation_dynamic_target": ANTS_ablation_dynamic_target,
     "ANTS_ablation_anchor": ANTS_ablation_anchor,
     "ANTS_ablation_anchor_random": ANTS_ablation_anchor_random,
+    "ANTS_ablation_systematic": ANTS_ablation_systematic,
 }
 
 ALLOWED_METHODS = {
     *ANTS_METHOD_TO_CLASS.keys(),
     "MHRWS",
     "RW_Starter",
-    "PHASE_OPT",
+    "PHASE_OPT_ST",
+    "ALLEY",
     "SBS",
     "RNS",
     "RES",
@@ -261,7 +274,7 @@ def main():
     get_ground_truth(args, graph, graph_path, query_path)
     # raise Exception("Stop here if you want to stop after getting ground truth")
 
-    # Pattern configuration for ANTS / PHASE_OPT if needed
+    # Pattern configuration for ANTS / PHASE_OPT_ST if needed
     pattern_details = args.hypothesis_pattern[args.condition_name]
     pattern_structure = pattern_details.get("pattern") or pattern_details
     pattern_node_count = len(pattern_structure.get("nodes", []))
@@ -290,6 +303,15 @@ def main():
         step_late=INCREMENTAL_STEP_LATE,
         frac_early=INCREMENTAL_FRAC_EARLY,
     )
+    explicit_budgets = os.environ.get("CHECKPOINT_BUDGETS", "").strip()
+    if explicit_budgets:
+        checkpoint_budgets = sorted(
+            {int(x) for x in explicit_budgets.split(",") if x.strip()}
+        )
+        checkpoint_budgets = [b for b in checkpoint_budgets if 1 <= b]
+        if not checkpoint_budgets:
+            raise ValueError("CHECKPOINT_BUDGETS did not contain any positive budget")
+        max_budget = checkpoint_budgets[-1]
     # Trigger sampler callbacks at the smallest checkpoint gap; on_checkpoint
     # still backfills any skipped budget targets up to the current node count.
     if len(checkpoint_budgets) >= 2:
@@ -300,19 +322,28 @@ def main():
     else:
         sampler_checkpoint_step = max_budget
 
+    num_seeds_arg = getattr(args, "ants_num_seeds", None)
+    seed_node_frac = getattr(args, "ants_seed_node_frac", None)
+    if num_seeds_arg is not None:
+        number_of_seeds = max(1, int(num_seeds_arg))
+    elif seed_node_frac is not None:
+        number_of_seeds = max(1, int(total_nodes * float(seed_node_frac)))
+    else:
+        number_of_seeds = max(1, int(max_budget * args.sis_frontier_frac))
+    frontier_top_k_arg = getattr(args, "ants_frontier_top_k", None)
+
     args.logger.info(
         f"Running incremental {method}: {num_samples} independent run(s), "
-        f"max_budget={max_budget}, checkpoints: first {INCREMENTAL_FRAC_EARLY:.0%} "
-        f"of graph step={INCREMENTAL_STEP_EARLY}, then step={INCREMENTAL_STEP_LATE} "
-        f"(n={len(checkpoint_budgets)}), sampler_checkpoint_step={sampler_checkpoint_step}."
+        f"max_budget={max_budget}, "
+        f"checkpoints={checkpoint_budgets}, sampler_checkpoint_step={sampler_checkpoint_step}, "
+        f"ants_M={getattr(args, 'ants_M', None)}, "
+        f"ants_seeds={number_of_seeds}, ants_frontier_top_k={frontier_top_k_arg}."
     )
 
     base_seed = int(args.seed)
 
     def build_sampler(run_seed: int):
         if method in ANTS_METHOD_TO_CLASS:
-            frontier_frac = args.sis_frontier_frac
-            number_of_seeds = max(1, int(max_budget * frontier_frac))
             ants_cls = ANTS_METHOD_TO_CLASS[method]
             kwargs = dict(
                 condition=pattern_details["pattern"],
@@ -322,6 +353,12 @@ def main():
                 reseed_probability=args.sis_reseed_probability,
                 logger=getattr(args, "logger", None),
             )
+            if getattr(args, "ants_M", None) is not None:
+                kwargs["M"] = int(args.ants_M)
+            if frontier_top_k_arg == 0:
+                kwargs["frontier_top_k"] = None
+            elif frontier_top_k_arg is not None:
+                kwargs["frontier_top_k"] = int(frontier_top_k_arg)
             return ants_cls(**kwargs)
         if method == "MHRWS":
             return MetropolisHastingsRandomWalkSampler_new(
@@ -340,8 +377,14 @@ def main():
                 number_of_nodes=max_budget,
                 seed=run_seed,
             )
-        if method == "PHASE_OPT":
-            return PHASE_OPT(
+        if method == "PHASE_OPT_ST":
+            return PHASE_OPT_ST(
+                condition=pattern_details["pattern"],
+                number_of_nodes=max_budget,
+                seed=run_seed,
+            )
+        if method == "ALLEY":
+            return ALLEY(
                 condition=pattern_details["pattern"],
                 number_of_nodes=max_budget,
                 seed=run_seed,
@@ -391,6 +434,29 @@ def main():
 
     file_rows = []
 
+    def _fmt4(v):
+        return f"{v:.4f}" if v is not None and np.isfinite(v) else "nan"
+
+    def _bit(v):
+        if v is None or not np.isfinite(v):
+            return "nan"
+        return "1" if v else "0"
+
+    def _log_ht_records(budget, decisions, ci_lower, ci_upper, covered):
+        """Per-run raw HT records. Type I / Power / coverage are aggregated from these later."""
+        args.logger.info(
+            f"HT_CI run={run_idx + 1}/{num_samples} budget={budget} "
+            f"CI_lower={_fmt4(ci_lower)} CI_upper={_fmt4(ci_upper)} "
+            f"GT={_fmt4(args.GT_agg)} covered={_bit(covered)}"
+        )
+        for (fac, op), d in decisions.items():
+            args.logger.info(
+                f"HT_PAIR run={run_idx + 1}/{num_samples} budget={budget} "
+                f"fac={float(fac):.4f} op={op} c={_fmt4(d['c'])} "
+                f"gt_reject={_bit(d['gt_reject'])} "
+                f"sample_reject={_bit(d['sample_reject'])} p={_fmt4(d['p_value'])}"
+            )
+
     for run_idx in range(num_samples):
         run_seed = base_seed + run_idx
         random.seed(run_seed)
@@ -435,9 +501,28 @@ def main():
                     if len(node_sequence) >= budget
                     else list(nodes_set)
                 )
-                current_subgraph = full_graph.subgraph(current_nodes).copy()
-                subgraph_n = int(current_subgraph.number_of_nodes())
-                subgraph_m = int(current_subgraph.number_of_edges())
+                # PHASE_OPT_ST keeps induced edges as nodes are added. Other
+                # samplers still materialize a NetworkX subgraph at the checkpoint.
+                induced_edges = getattr(sampler, "_induced_edges", None)
+                use_fast = isinstance(induced_edges, list)
+                if use_fast:
+                    time_relabel_start = time.time()
+                    (
+                        current_path,
+                        current_query,
+                        current_relabel,
+                        subgraph_n,
+                        subgraph_m,
+                    ) = export_induced_rapidat(
+                        full_graph, current_nodes, induced_edges, args
+                    )
+                    relabel_time = round(time.time() - time_relabel_start, 4)
+                else:
+                    current_subgraph = full_graph.subgraph(current_nodes).copy()
+                    subgraph_n = int(current_subgraph.number_of_nodes())
+                    subgraph_m = int(current_subgraph.number_of_edges())
+                    current_path = current_query = current_relabel = None
+                    relabel_time = 0.0
 
                 # Guard external matcher from tiny/degenerate subgraphs where a match is impossible.
                 if subgraph_n < pattern_node_count or subgraph_m < pattern_edge_count:
@@ -451,6 +536,7 @@ def main():
                     mass_recalls = {name: 0.0 for name in GT_BUCKET_ORDER}
                     bucket_str = _format_bucket_metrics(instance_recalls, mass_recalls)
                     sampling_elapsed = round(sampling_elapsed_now, 4)
+                    _log_ht_records(budget, {}, np.nan, np.nan, np.nan)
                     args.logger.info(
                         f"[{method} incremental run {run_idx + 1}/{num_samples}] "
                         f"Budget={budget}: skip extraction "
@@ -474,14 +560,19 @@ def main():
                     should_stop = budget >= max_budget
                     continue
 
-                time_relabel_start = time.time()
-                current_relabel = relabel_graph_to_rapidat_order(current_subgraph)
-                current_path, current_query = save_graph_for_rapidat(current_relabel, args)
-                relabel_time = round(time.time() - time_relabel_start, 4)
+                if not use_fast:
+                    time_relabel_start = time.time()
+                    current_relabel = relabel_graph_to_rapidat_order(current_subgraph)
+                    current_path, current_query = save_graph_for_rapidat(
+                        current_relabel, args
+                    )
+                    relabel_time = round(time.time() - time_relabel_start, 4)
 
                 time_extraction_start = time.time()
                 instance_l = getAnySubgraph_new(args, current_path, current_query)
-                attribute_l = extract_attributes(args, instance_l, current_relabel)
+                attribute_l = extract_attributes(
+                    args, instance_l, current_relabel
+                )
                 extraction_time = round(time.time() - time_extraction_start, 4)
                 sampled_instances = len(instance_l)
 
@@ -491,8 +582,18 @@ def main():
                     else np.nan
                 )
 
-                HT_align, HT_CI, _ = hypothesis_testing(
-                    args, attribute_l, is_ground_truth=False, return_decisions=True
+                (
+                    HT_align,
+                    HT_CI,
+                    decisions,
+                    ci_lower,
+                    ci_upper,
+                    covered,
+                ) = hypothesis_testing(
+                    args,
+                    attribute_l,
+                    is_ground_truth=False,
+                    return_decisions=True,
                 )
 
                 sample_keys = _sample_instance_keys(instance_l, node_order, current_nodes)
@@ -502,16 +603,21 @@ def main():
                 bucket_str = _format_bucket_metrics(instance_recalls, mass_recalls)
 
                 sampling_elapsed = round(sampling_elapsed_now, 4)
+                _log_ht_records(budget, decisions, ci_lower, ci_upper, covered)
                 args.logger.info(
                     f"[{method} incremental run {run_idx + 1}/{num_samples}] Budget={budget}: "
-                    f"Accuracy={HT_align:.4f}, CI={HT_CI:.4f}, sample_agg={sample_agg:.4f}, "
+                    f"Accuracy={HT_align:.4f}, CI=[{_fmt4(ci_lower)}, {_fmt4(ci_upper)}] "
+                    f"width={_fmt4(HT_CI)}, covered={_bit(covered)}, "
+                    f"sample_agg={sample_agg:.4f}, "
                     f"sampled_instances={sampled_instances}, buckets=[{bucket_str}], "
                     f"sampling_elapsed={sampling_elapsed:.4f}s, relabel={relabel_time:.4f}s, "
                     f"extraction={extraction_time:.4f}s"
                 )
                 print(
                     f"[{method} incremental run {run_idx + 1}/{num_samples}] Budget={budget}: "
-                    f"Accuracy={HT_align:.4f}, CI={HT_CI:.4f}, sample_agg={sample_agg:.4f}, "
+                    f"Accuracy={HT_align:.4f}, CI=[{_fmt4(ci_lower)}, {_fmt4(ci_upper)}] "
+                    f"width={_fmt4(HT_CI)}, covered={_bit(covered)}, "
+                    f"sample_agg={sample_agg:.4f}, "
                     f"sampled_instances={sampled_instances}, buckets=[{bucket_str}], "
                     f"sampling_elapsed={sampling_elapsed:.4f}s, extraction={extraction_time:.4f}s"
                 )
@@ -536,64 +642,65 @@ def main():
             callback_overhead += time.time() - callback_start
             return should_stop
 
-        if method == "PHASE_OPT":
-            _ = sampler.sample(
-                graph,
-                args,
-                checkpoint_step=sampler_checkpoint_step,
-                on_checkpoint=on_checkpoint,
-            )
-        else:
-            _ = sampler.sample(
-                graph,
-                checkpoint_step=sampler_checkpoint_step,
-                on_checkpoint=on_checkpoint,
-            )
+        _ = sampler.sample(
+            graph,
+            checkpoint_step=sampler_checkpoint_step,
+            on_checkpoint=on_checkpoint,
+        )
 
         nodes_set = getattr(sampler, "_nodes", None) or getattr(
             sampler, "_sampled_nodes", set()
         )
         node_sequence = getattr(sampler, "_node_sequence", list(nodes_set))
-        if last_recorded_budget < max_budget and len(nodes_set) >= max_budget:
+        reached_budget = len(nodes_set) >= max_budget
+        if last_recorded_budget < max_budget and reached_budget:
             on_checkpoint(graph, nodes_set, node_sequence, len(nodes_set))
 
     n_bucket_metrics = len(GT_BUCKET_ORDER) * 2
     bucket_cols = "\t".join(_bucket_metric_columns()) + "\t"
 
+    def _fmt6(v):
+        return f"{v:.6f}" if np.isfinite(v) else "nan"
+
     def _format_bucket_row(metrics):
-        return "\t".join(
-            f"{v:.6f}" if np.isfinite(v) else "nan" for v in metrics
-        )
+        return "\t".join(_fmt6(v) for v in metrics)
+
+    # Row layout: run, budget, acc, ci, agg, sampled, [buckets], st, et
+    metrics_start = 6
 
     suffix = f"_incremental_{method}.txt"
     out_txt = logger.log_filepath.replace(".log", suffix)
     with open(out_txt, "w") as f:
         base_header = (
-            "Run\tBudget_Nodes\tAccuracy\tConfidence_Interval\tSample_Aggregate\t"
-            "Sampled_Instances\t"
+            "Run\tBudget_Nodes\tAccuracy\tConfidence_Interval\t"
+            "Sample_Aggregate\tSampled_Instances\t"
             if num_samples > 1
-            else "Budget_Nodes\tAccuracy\tConfidence_Interval\tSample_Aggregate\t"
-            "Sampled_Instances\t"
+            else "Budget_Nodes\tAccuracy\tConfidence_Interval\t"
+            "Sample_Aggregate\tSampled_Instances\t"
         )
         tail_header = "Sampling_Time(s)\tExtraction_Time(s)\n"
         f.write(base_header + bucket_cols + tail_header)
         for row in file_rows:
-            metrics = row[6 : 6 + n_bucket_metrics]
-            st, et = row[6 + n_bucket_metrics], row[7 + n_bucket_metrics]
+            metrics = row[metrics_start : metrics_start + n_bucket_metrics]
+            st = row[metrics_start + n_bucket_metrics]
+            et = row[metrics_start + n_bucket_metrics + 1]
             if num_samples > 1:
                 run, budget, acc, ci, agg, sampled_instances = row[:6]
                 f.write(
-                    f"{run}\t{budget}\t{acc:.6f}\t{ci:.6f}\t{agg:.6f}\t{sampled_instances}\t"
+                    f"{run}\t{budget}\t{_fmt6(acc)}\t{_fmt6(ci)}\t"
+                    f"{_fmt6(agg)}\t{sampled_instances}\t"
                     f"{_format_bucket_row(metrics)}\t{st:.4f}\t{et:.4f}\n"
                 )
             else:
                 _, budget, acc, ci, agg, sampled_instances = row[:6]
                 f.write(
-                    f"{budget}\t{acc:.6f}\t{ci:.6f}\t{agg:.6f}\t{sampled_instances}\t"
+                    f"{budget}\t{_fmt6(acc)}\t{_fmt6(ci)}\t"
+                    f"{_fmt6(agg)}\t{sampled_instances}\t"
                     f"{_format_bucket_row(metrics)}\t{st:.4f}\t{et:.4f}\n"
                 )
 
     # Also write average over runs for each budget.
+    # row[2:] layout: acc, ci, agg, sampled, [buckets], st, et
     avg_suffix = f"_incremental_{method}_avg.txt"
     out_avg_txt = logger.log_filepath.replace(".log", avg_suffix)
     by_budget = defaultdict(list)
@@ -614,7 +721,6 @@ def main():
         )
         for budget in sorted(by_budget.keys()):
             arr = np.asarray(by_budget[budget], dtype=float)
-            # acc, ci, agg, sampled_instances, [12 bucket metrics], st, et
             means = np.nanmean(arr, axis=0)
             std_acc = np.nanstd(arr[:, 0])
             std_agg = np.nanstd(arr[:, 2])
@@ -623,12 +729,10 @@ def main():
             bucket_stds = np.nanstd(bucket_arr, axis=0)
             bucket_parts = []
             for m, s in zip(bucket_means, bucket_stds):
-                m_s = f"{m:.6f}" if np.isfinite(m) else "nan"
-                s_s = f"{s:.6f}" if np.isfinite(s) else "nan"
-                bucket_parts.extend([m_s, s_s])
+                bucket_parts.extend([_fmt6(m), _fmt6(s)])
             f.write(
-                f"{budget}\t{means[0]:.6f}\t{std_acc:.6f}\t{means[1]:.6f}\t"
-                f"{means[2]:.6f}\t{std_agg:.6f}\t{means[3]:.2f}\t"
+                f"{budget}\t{_fmt6(means[0])}\t{_fmt6(std_acc)}\t{_fmt6(means[1])}\t"
+                f"{_fmt6(means[2])}\t{_fmt6(std_agg)}\t{means[3]:.2f}\t"
                 + "\t".join(bucket_parts)
                 + f"\t{means[4 + n_bucket_metrics]:.4f}\t"
                 f"{means[5 + n_bucket_metrics]:.4f}\t{arr.shape[0]}\n"

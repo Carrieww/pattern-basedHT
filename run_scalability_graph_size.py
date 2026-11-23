@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """
-Launch RQ3 graph-size scalability jobs on nested DBLP RW subgraphs. 
-TOTAL 11 jobs will be launched.
+Launch RQ3 graph-size scalability jobs on nested DBLP RW subgraphs.
 
 Budget is a fixed 5% of each subgraph. Checkpoints are {1, 5%} only.
-Methods:
-  path:          AntS + top-5 conventional (PHASE, SBS, FrontierS, RWR, ShortestPathS)
-  tailed-square: AntS + top-4 conventional (ShortestPathS, RWR, FrontierS, SBS)
+Methods (Figure 4 set still missing from the existing sweep):
+  path and tailed-square: MHRWS, PHASE_OPT_ST
 """
 
 from __future__ import annotations
@@ -25,7 +23,7 @@ if not PYTHON.is_file():
     PYTHON = Path(sys.executable)
 
 SUBGRAPH_DIR = ROOT / "datasets" / "citation" / "rw_subgraphs"
-SIZES = [200_000] #, 400_000, 600_000, 800_000, 1_000_000, 1_200_000, 1_400_000, 1_600_000]
+SIZES = [200_000, 400_000, 600_000, 800_000, 1_000_000, 1_200_000, 1_400_000, 1_600_000]
 OUTPUT_ROOT = "RQ3_efficiency_scalability"
 
 PATH_PATTERN = (
@@ -51,21 +49,14 @@ TAILED_PATTERN = (
     '"test": {"type": "one-sample t-test", "agg": "mean"}}}'
 )
 
-# AntS plus conventional baselines ranked by DBLP 5% accuracy.
+# Figure 4 samplers that are not already in the RQ3 sweep.
 PATH_METHODS = [
-    "ANTS",
-    "PHASE_OPT",
-    "SBS",
-    "FrontierS",
-    "RW_Starter",
-    "ShortestPathS",
+    "MHRWS",
+    "PHASE_OPT_ST",
 ]
 TAILED_METHODS = [
-    "ANTS",
-    "ShortestPathS",
-    "RW_Starter",
-    "FrontierS",
-    "SBS",
+    "MHRWS",
+    "PHASE_OPT_ST",
 ]
 
 

@@ -20,7 +20,7 @@ DRY_RUN="${DRY_RUN:-0}"
 HYPOTHESES_JSON="${HYPOTHESES_JSON:-test_hypotheses.json}"
 
 KEY_METHODS=(ANTS) # FrontierS RW_Starter SBS ShortestPathS
-PATH_EXTRA=(PHASE_OPT)
+PATH_EXTRA=(PHASE_OPT_ST)
 
 job_count=0
 while IFS= read -r hypo; do
